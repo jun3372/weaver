@@ -82,3 +82,5 @@ SERVICE_CONFIG=weaver.yaml go run main.go
 ```
 
 When not specified, Weaver auto-discovers the config file: it searches the working directory and then the executable's directory, matching file names `weaver` or `config` (`weaver` wins within the same directory), probing extensions in `yaml → yml → toml → json` order. The discovered file is loaded and an Info log records the path; if nothing is found, `WithConfig` injects nothing (an Info log is emitted and startup proceeds normally).
+
+The file passed to `-conf` **may be missing or empty** (including an empty JSON file): Weaver logs an Info message and starts with an empty configuration — component config comes from `default` tags and environment variables. Because `WatchConfig` watches the containing directory, creating or writing the file later triggers a hot reload without a restart. A non-empty file with invalid content still fails startup with an error.

@@ -1,6 +1,7 @@
 package weaver
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"log/slog"
@@ -70,6 +71,33 @@ func discoverConf(dirs []string) string {
 	return ""
 }
 
+// loadConfig 读取显式指定(-conf / SERVICE_CONFIG)或自动发现的配置文件。
+// 文件不存在或内容为空(仅空白)时按空配置启动,不视为错误:组件配置由
+// default tag 与环境变量提供;viper 实例仍保留 SetConfigFile,WatchConfig
+// 监听所在目录,文件后续创建/写入时热更新生效。
+// 环境变量不由 viper 解析:env 覆盖统一走 applyEnvVars(注入时反射读取
+// os.Getenv),此处不启用 AutomaticEnv/BindEnv,避免多条解析通道并存。
+func loadConfig(confFile string) (*viper.Viper, error) {
+	conf := viper.New()
+	conf.SetConfigFile(confFile)
+
+	data, err := os.ReadFile(confFile)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		slog.Info("配置文件不存在,按空配置启动(default tag + 环境变量),后续创建文件将热更新生效", "file", confFile)
+		return conf, nil
+	case err != nil:
+		return nil, errors.Errorf("Fatal error config file: %v", err)
+	case len(bytes.TrimSpace(data)) == 0:
+		slog.Info("配置文件为空,按空配置启动(default tag + 环境变量)", "file", confFile)
+		return conf, nil
+	}
+	if err := conf.ReadInConfig(); err != nil {
+		return nil, errors.Errorf("Fatal error config file: %v", err)
+	}
+	return conf, nil
+}
+
 func Run[T any, P PointerToMain[T]](ctx context.Context, app func(context.Context, *T) error) error {
 	parseFlags()
 
@@ -93,12 +121,9 @@ func Run[T any, P PointerToMain[T]](ctx context.Context, app func(context.Contex
 		}
 	}
 	if confFile != "" {
-		conf = viper.New()
-		// 环境变量不由 viper 解析:env 覆盖统一走 applyEnvVars(注入时反射读取
-		// os.Getenv),此处不启用 AutomaticEnv/BindEnv,避免多条解析通道并存。
-		conf.SetConfigFile(confFile)
-		if err := conf.ReadInConfig(); err != nil {
-			return errors.Errorf("Fatal error config file: %v", err)
+		var err error
+		if conf, err = loadConfig(confFile); err != nil {
+			return err
 		}
 	}
 
