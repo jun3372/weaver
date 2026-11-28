@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -31,6 +32,10 @@ type widget struct {
 	log             *slog.Logger
 	mu              sync.Mutex
 	watchMu         sync.Mutex
+	reloadMu        sync.Mutex  // 保护 reloadTimer
+	reloadTimer     *time.Timer // 热更新去抖定时器,nil 表示无待触发重载
+	pendingReload   atomic.Bool // 有待处理的重载请求(去抖窗口内置位)
+	execMu          sync.Mutex  // 串行化重载执行,同一时刻最多一轮注入回调在跑
 	cancel          context.CancelFunc
 	startWG         sync.WaitGroup                         // 等待所有组件 Start 返回
 	regsByName      map[string]*codegen.Registration       // registrations by component name
@@ -40,6 +45,8 @@ type widget struct {
 	overrides       map[reflect.Type]any                   // 组件接口替换实例,weaver.Test 注入 fake 用
 	deps            map[string]map[string]bool             // 依赖边:deps[依赖者][被依赖者]=true,装配 Ref 时记录
 	watchConfig     []func()
+	startErrOnce    sync.Once
+	startErr        atomic.Pointer[error] // 启动阶段(Start/Listener serve)的首个错误,由 startErrOnce 保证只记一次
 }
 
 func newWidget(ctx context.Context, cancel context.CancelFunc, conf *viper.Viper, regs []*codegen.Registration, envPrefix string) *widget {
@@ -65,16 +72,12 @@ func newWidget(ctx context.Context, cancel context.CancelFunc, conf *viper.Viper
 	}
 
 	if w.conf != nil {
-		// 注册环境变量绑定:系统配置(手工,剥掉 "weaver" 顶层避免重复)+ 组件配置(通用扫描)
-		bindSystemConfig(w.conf, envPrefix)
-		for _, reg := range regs {
-			scanAndBind(w.conf, reg.Impl, envPrefix)
-		}
-
+		// 系统配置注入:与组件配置共用唯一 env 解析路径 applyEnvVars,
+		// 不再注册任何 BindEnv/AutomaticEnv 绑定。
 		if err := conf.UnmarshalKey("weaver", &w.option); err != nil {
 			slog.Warn("failed to unmarshal system config", "err", err)
 		}
-		// 环境变量覆盖:viper.UnmarshalKey 不尊重 env,需手动应用
+		// 环境变量覆盖:viper.UnmarshalKey 不尊重 env,由 applyEnvVars 统一应用。
 		// 系统配置传空 topLevelKey,避免 env 名重复(WEAVER_LOGGER_LEVEL 而非 WEAVER_WEAVER_LOGGER_LEVEL)
 		applyEnvVars(w.option, conf, envPrefix, "")
 		// 系统配置 default tag 填充:仅对 viper 未设置的零值字段生效
@@ -89,7 +92,7 @@ func newWidget(ctx context.Context, cancel context.CancelFunc, conf *viper.Viper
 		conf.WatchConfig()
 		conf.OnConfigChange(func(e fsnotify.Event) {
 			w.log.Info("检测到配置变更", "file", e.Name)
-			w.reloadConfig()
+			w.scheduleReload()
 		})
 	}
 
@@ -228,6 +231,51 @@ func isConfigManagedType(name string) bool {
 	return strings.HasPrefix(name, "WithConfig[")
 }
 
+// warnUnrecognizedFields 装配期一次性诊断:框架靠反射类型名前缀
+// ("Listener[" / "WithConfig[")识别服务字段与配置托管字段,类型名拿不到泛型实参
+// 是语言限制,字符串识别是有意取舍;但自定义命名类型包装(type My weaver.Listener[H])
+// 或外部同名类型(如 net.Listener)会被静默跳过 —— 组件看起来"没有服务"、
+// "配置不生效"却没有任何线索。这里对名字疑似但前缀不匹配的字段输出 Warn。
+//
+// 注意:纯类型别名(type A = weaver.Listener[H])的反射名与原类型完全一致,
+// 识别与功能均不受影响,不会触发本诊断;误报方向已由测试锁定。
+// 同一组件同类字段合并为一条告警;由调用方(w.WithConfig)保证每组件装配期只跑一遍。
+// 常见组件原语(Ref[...] / Implements[...])前缀优先排除,避免接口名恰好含
+// "Listener"/"WithConfig" 字样时误报。
+func warnUnrecognizedFields(log *slog.Logger, t reflect.Type) {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		return
+	}
+
+	var listenerFields, configFields []string
+	for f := range t.Fields() {
+		name := f.Type.Name()
+		switch {
+		case strings.HasPrefix(name, "Listener["),
+			strings.HasPrefix(name, "WithConfig["),
+			strings.HasPrefix(name, "Ref["),
+			strings.HasPrefix(name, "Implements["):
+			continue // 框架可识别或属于其它组件原语
+		case strings.Contains(name, "Listener"):
+			listenerFields = append(listenerFields, f.Name)
+		case strings.Contains(name, "WithConfig"):
+			configFields = append(configFields, f.Name)
+		}
+	}
+
+	if len(listenerFields) > 0 {
+		log.Warn("字段类型疑似 weaver.Listener 的命名包装或外部同名类型,未被框架识别为服务字段,该字段不会托管任何服务;请直接内嵌 weaver.Listener[H],不要用自定义命名类型包装",
+			"component", t, "fields", strings.Join(listenerFields, ", "))
+	}
+	if len(configFields) > 0 {
+		log.Warn("字段类型疑似 weaver.WithConfig 的命名包装或外部同名类型,未被框架识别为配置托管字段,该字段的配置不会注入;请直接内嵌 weaver.WithConfig[T],不要用自定义命名类型包装",
+			"component", t, "fields", strings.Join(configFields, ", "))
+	}
+}
+
 // fieldConfTag 读取字段的配置依赖标签(conf/weaver/config)。
 func fieldConfTag(f reflect.StructField) string {
 	for _, tag := range config.Tags() {
@@ -279,22 +327,6 @@ func listeners(impl any) ([]listenerAPI, error) {
 		out = append(out, l)
 	}
 	return out, nil
-}
-
-// bindSystemConfig 为系统配置手工注册环境变量绑定,剥掉 "weaver" 顶层避免
-// env 名重复(如 WEAVER_WEAVER_LOGGER_LEVEL)。
-func bindSystemConfig(conf *viper.Viper, prefix string) {
-	env := func(suffix string) string { return prefix + "_" + suffix }
-	conf.BindEnv("weaver.logger.level", env("LOGGER_LEVEL"))
-	conf.BindEnv("weaver.logger.type", env("LOGGER_TYPE"))
-	conf.BindEnv("weaver.logger.addsource", env("LOGGER_ADDSOURCE"))
-	conf.BindEnv("weaver.logger.component", env("LOGGER_COMPONENT"))
-	conf.BindEnv("weaver.logger.file.filename", env("LOGGER_FILE_FILENAME"))
-	conf.BindEnv("weaver.logger.file.maxsize", env("LOGGER_FILE_MAXSIZE"))
-	conf.BindEnv("weaver.logger.file.maxage", env("LOGGER_FILE_MAXAGE"))
-	conf.BindEnv("weaver.logger.file.maxbackups", env("LOGGER_FILE_MAXBACKUPS"))
-	conf.BindEnv("weaver.logger.file.localtime", env("LOGGER_FILE_LOCALTIME"))
-	conf.BindEnv("weaver.logger.file.compress", env("LOGGER_FILE_COMPRESS"))
 }
 
 // applyEnvVars 手动从环境变量读取值并覆盖 struct 字段。
@@ -383,102 +415,6 @@ func setFieldFromString(fv reflect.Value, val string) {
 	}
 }
 
-// listenerOptionType 从 Listener[H] 字段类型推断配置类型。
-// 复用 init 的协议探测逻辑:单协议直接映射,聚合类型按组件实现决定。
-func listenerOptionType(listenerType reflect.Type, implType reflect.Type) reflect.Type {
-	// 从类型字符串提取类型参数 H
-	// 例如:"weaver.Listener[http.Handler]" -> "http.Handler"
-	typeStr := listenerType.String()
-	start := strings.Index(typeStr, "[")
-	end := strings.LastIndex(typeStr, "]")
-	if start == -1 || end == -1 || start >= end {
-		return nil
-	}
-	hTypeStr := typeStr[start+1 : end]
-
-	// 根据类型参数字符串判断协议类型
-	var hType reflect.Type
-	switch {
-	case strings.HasSuffix(hTypeStr, "http.Handler") || hTypeStr == "http.Handler":
-		hType = httpHandlerType
-	case strings.HasSuffix(hTypeStr, ".TCPHandler") || hTypeStr == "weaver.TCPHandler":
-		hType = tcpHandlerType
-	case strings.HasSuffix(hTypeStr, ".UDPPacketHandler") || hTypeStr == "weaver.UDPPacketHandler":
-		hType = udpHandlerType
-	case strings.HasSuffix(hTypeStr, ".Handler") || hTypeStr == "weaver.Handler":
-		// 聚合类型:按组件实现决定
-		found := handlerProtocols(implType)
-		switch len(found) {
-		case 0:
-			return reflect.TypeFor[HTTPOption]()
-		case 1:
-			switch found[0] {
-			case httpHandlerType:
-				return reflect.TypeFor[HTTPOption]()
-			case tcpHandlerType:
-				return reflect.TypeFor[TCPOption]()
-			case udpHandlerType:
-				return reflect.TypeFor[UDPOption]()
-			}
-		}
-		return nil
-	default:
-		return nil
-	}
-
-	// 单协议:直接映射
-	switch hType {
-	case httpHandlerType:
-		return reflect.TypeFor[HTTPOption]()
-	case tcpHandlerType:
-		return reflect.TypeFor[TCPOption]()
-	case udpHandlerType:
-		return reflect.TypeFor[UDPOption]()
-	}
-	return nil
-}
-
-// scanAndBind 扫描组件实现类型的字段,为 WithConfig 与 Listener 字段的配置类型
-// 注册环境变量绑定。
-func scanAndBind(conf *viper.Viper, implType reflect.Type, envPrefix string) {
-	// implType 是 struct 类型(非指针)
-	if implType.Kind() == reflect.Pointer {
-		implType = implType.Elem()
-	}
-	if implType.Kind() != reflect.Struct {
-		return
-	}
-
-	for f := range implType.Fields() {
-		fName := f.Type.Name()
-
-		// WithConfig[T] 字段
-		if isConfigManagedType(fName) {
-			key := fieldConfTag(f)
-			if key == "" {
-				continue
-			}
-			cfgField, ok := f.Type.FieldByName("config")
-			if !ok {
-				continue
-			}
-			defaults.BindFields(conf, key, envPrefix, cfgField.Type)
-			continue
-		}
-
-		// Listener[H] 字段
-		if strings.HasPrefix(fName, "Listener[") {
-			key := fieldConfTag(f)
-			if key == "" {
-				continue
-			}
-			if optType := listenerOptionType(f.Type, implType); optType != nil {
-				defaults.BindFields(conf, key, envPrefix, optType)
-			}
-		}
-	}
-}
-
 // WithConfig 遍历组件字段完成装配:
 //   - Listener 字段:以组件自身 init 出对应服务端,并按 conf tag 注入配置、注册热更新;
 //   - WithConfig 字段:沿用既有 SetConfig 注入链路(HTTP/TCP/UDP 服务已收敛为
@@ -492,6 +428,11 @@ func (w *widget) WithConfig(v reflect.Value, impl any, log *slog.Logger) error {
 
 	s := v.Elem()
 	t := s.Type()
+
+	// 装配期一次性诊断:疑似 Listener/WithConfig 但未被识别的字段(命名类型包装、
+	// 外部同名类型)输出告警,避免静默失效。每个组件仅在装配时走到这里一次。
+	warnUnrecognizedFields(log, t)
+
 	seen := map[string]bool{}
 
 	for i := 0; i < t.NumField(); i++ {
@@ -669,24 +610,86 @@ func (w *widget) setLogger(v any, logger *slog.Logger) error {
 	return nil
 }
 
-// reloadConfig 重新执行配置注入回调使变更生效。
+// reloadConfigDebounce 是热更新事件去抖窗口:窗口内多次文件事件合并为
+// 一次重载,避免编辑器多段写入/连续保存触发整批注入回调反复执行。
+const reloadConfigDebounce = 100 * time.Millisecond
+
+// scheduleReload 请求一次配置重载(固定窗口去抖):
+//   - 去抖:窗口自首个事件起算,窗口内的后续事件只置位 pendingReload、
+//     不重排定时器(固定窗口,规避 timer.Reset 与已触发 timer 的竞争),
+//     到期一次执行,读到的必是最新配置;
+//   - 异步:执行在定时器 goroutine 进行,fsnotify 回调立即返回,
+//     不阻塞后续文件事件的投递;
+//   - 序列化:重载执行经 execMu 串行,同一时刻最多一轮注入回调在跑,
+//     执行期间的新事件会排下一轮,不会并发注入。
+func (w *widget) scheduleReload() {
+	w.reloadMu.Lock()
+	defer w.reloadMu.Unlock()
+
+	w.pendingReload.Store(true)
+	if w.reloadTimer == nil {
+		w.reloadTimer = time.AfterFunc(reloadConfigDebounce, w.runReload)
+	}
+}
+
+// runReload 去抖窗口到期后执行一轮重载;并发触发下的多余 fire
+// (pendingReload 已被清)直接跳过,不做无谓执行。
+func (w *widget) runReload() {
+	w.reloadMu.Lock()
+	w.reloadTimer = nil
+	w.reloadMu.Unlock()
+
+	if !w.pendingReload.CompareAndSwap(true, false) {
+		return
+	}
+	w.reloadConfig()
+}
+
+// reloadConfig 同步执行一轮配置注入回调:
+//   - 经 execMu 串行,同一时刻最多一轮在跑(慢回调不并发重入);
+//   - 单回调 panic 被 recover 并记日志,不影响其它组件的配置注入,
+//     也不会打崩进程;
+//   - 不持 watchMu 执行回调,热更新进行中注册新组件不受阻塞。
 //
 // 刻意不做 shutdown/start 重启:长驻阻塞型 Start 在该路径下会永久阻塞
 // (startWG 永不释放),且重启无法重跑 Init;配置生效由注入回调完成。
+// 文件事件路径应使用 scheduleReload(去抖);本函数供测试与显式刷新使用。
 func (w *widget) reloadConfig() {
+	w.execMu.Lock()
+	defer w.execMu.Unlock()
+
 	w.watchMu.Lock()
 	fns := slices.Clone(w.watchConfig)
 	w.watchMu.Unlock()
 
 	for _, fn := range fns {
-		fn()
+		w.runWatchFn(fn)
 	}
 }
 
+// runWatchFn 隔离执行单个回调:panic 记 Error 日志后继续,不中断后续回调。
+func (w *widget) runWatchFn(fn func()) {
+	defer func() {
+		if e := recover(); e != nil {
+			w.log.Error("配置热更新回调 panic,已跳过该回调并继续执行其余回调", "panic", e)
+		}
+	}()
+	fn()
+}
+
 // start 并发启动所有组件的 Start 方法与已就绪 Listener 的自动 Serve。
-// Start/Listener 允许长驻阻塞(如监听服务),因此 start 不等待其返回,
-// 但会等待所有启动动作都已发起;同步快速失败时返回该错误,
-// 其余失败或 panic 通过 cancel 上报,由调用方及其 app 监听 ctx 响应。
+// Start/Listener 允许长驻阻塞(如监听服务),因此 start 只等待全部启动动作
+// 都已发起即返回,不等待任何长驻 Start——否则 Run 永远进不了主逻辑。
+//
+// 错误上报契约:任一 Start/serve 在**关闭流程开始前**返回错误或 panic 时,
+// 错误写入 startErr(首个错误胜出)并 cancel 应用 ctx;调用方在 cancel 之后、
+// shutdown 完成之前经 startupError 读取,保证启动期错误必然反映在 Run 的
+// 返回值上,不受 goroutine 调度时序影响。
+//
+// ctx 已取消后才返回的错误(包括长驻 Start 常见的
+// `<-ctx.Done(); return ctx.Err()`)属于关闭的后果,不写入 startErr,
+// 否则正常退出会被改写成启动失败;其中非取消类错误仍记日志便于诊断。start 自身的返回值仅覆盖同步即可见的
+// 装配类失败(Listeners 扫描、Start/Listener 冲突),供测试断言。
 func (w *widget) start(ctx context.Context) error {
 	w.mu.Lock()
 	impls := make([]any, 0, len(w.components))
@@ -695,19 +698,7 @@ func (w *widget) start(ctx context.Context) error {
 	}
 	w.mu.Unlock()
 
-	var (
-		launched sync.WaitGroup
-		errMu    sync.Mutex
-		firstErr error
-	)
-
-	setErr := func(err error) {
-		errMu.Lock()
-		defer errMu.Unlock()
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
+	var launched sync.WaitGroup
 
 	for _, impl := range impls {
 		_, hasStart := impl.(interface{ Start(_ context.Context) error })
@@ -716,7 +707,7 @@ func (w *widget) start(ctx context.Context) error {
 		ls, err := listeners(impl)
 		if err != nil {
 			w.log.Error("Component startup failed", "err", err)
-			setErr(err)
+			w.recordStartErr(err)
 			w.cancel()
 			continue
 		}
@@ -727,7 +718,7 @@ func (w *widget) start(ctx context.Context) error {
 			if hasStart {
 				err := errors.Errorf("组件 %T 同时定义了 Start 与 Listener,只能二选一", impl)
 				w.log.Error("Component startup failed", "err", err)
-				setErr(err)
+				w.recordStartErr(err)
 				w.cancel()
 				continue
 			}
@@ -756,14 +747,31 @@ func (w *widget) start(ctx context.Context) error {
 					if e := recover(); e != nil {
 						err := fmt.Errorf("component panic: %v", e)
 						w.log.Error("Component startup panicked", "err", err)
-						setErr(err)
+						// 与返回错误同口径:关闭流程已开始时,panic 属于退出期间
+						// 的异常,不应把正常退出改写成启动失败。
+						if ctx.Err() != nil {
+							return
+						}
+						w.recordStartErr(err)
 						w.cancel()
 					}
 				}()
 
 				if err := fn(ctx); err != nil {
+					// ctx 已取消说明应用已进入关闭流程(信号 / Exit() / 其它组件
+					// 先失败),此时的返回值是取消的后果而非启动失败。记录它会
+					// 把正常退出覆盖成错误(如长驻 Start 常见写法
+					// `<-ctx.Done(); return ctx.Err()` 会让 Run 返回
+					// context canceled),因此不写入 startErr。
+					// 取消类错误即正常退出路径,静默;其它错误仍记日志便于诊断。
+					if ctx.Err() != nil {
+						if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+							w.log.Error("Component exited with error during shutdown", "err", err)
+						}
+						return
+					}
 					w.log.Error("Component startup failed", "err", err)
-					setErr(err)
+					w.recordStartErr(err)
 					w.cancel()
 				}
 			}()
@@ -771,9 +779,26 @@ func (w *widget) start(ctx context.Context) error {
 	}
 
 	launched.Wait()
-	errMu.Lock()
-	defer errMu.Unlock()
-	return firstErr
+	return w.startupError()
+}
+
+// recordStartErr 记录启动阶段的首个错误;后续错误已被日志完整记录,
+// 返回值统一取首个,避免启动失败原因被淹没。
+func (w *widget) recordStartErr(err error) {
+	w.startErrOnce.Do(func() { w.startErr.Store(&err) })
+}
+
+// startupError 返回启动阶段记录的首个错误,无则返回 nil。
+//
+// 读侧与写侧的同步由原子指针提供:写侧在 Start/serve goroutine 内
+// 经 recordStartErr 写入并触发 cancel;读侧(Run / weaver.Test)在 ctx
+// 取消、startWG.Wait 之后的 shutdown 中调用,原子存取保证可见性,
+// 不存在数据竞争或半写入状态。
+func (w *widget) startupError() error {
+	if p := w.startErr.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // shutdown 等待所有 Start 返回后,按依赖反向拓扑序依次调用 Shutdown:

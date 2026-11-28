@@ -10,7 +10,7 @@
 - 基于接口的组件 + 依赖注入（`weaver.Ref[T]`）
 - 配置注入（`weaver.WithConfig[T]` + `conf:` tag），基于 Viper 支持热更新
 - 服务组件：`weaver.Listener[H]`（`H` 为 `http.Handler` / `weaver.TCPHandler` / `weaver.UDPPacketHandler` 或聚合接口 `weaver.Handler`）+ `conf:` tag，框架托管监听、连接管理与优雅关闭并自动 Serve，用户实现 handler 或经 `Handler()`/`Mux()` 注入；同一组件同一协议只能声明一个 Listener
-- 生命周期钩子（`Init` / `Start` / `Shutdown`），Start 异步启动（失败经 cancel 上报）；Shutdown 按依赖反向拓扑排序（被依赖者最后关闭）
+- 生命周期钩子（`Init` / `Start` / `Shutdown`），Start 异步启动（失败会中止应用并作为 `Run` 的返回值上报）；Shutdown 按依赖反向拓扑排序（被依赖者最后关闭）
 - 配置校验钩子：配置类型实现 `Validate() error` 后，注入与热更新前自动校验，失败保留旧值
 - 进程内测试辅助 `weaver.Test(t, Override[I](fake), Conf(key, cfg))`，`Get[I]()` 取组件，测试结束自动关闭
 - 基于 `log/slog` 的日志（`weaver.Implements[T]` 自带 `Logger(ctx)`，自动注入 trace/span ID）
@@ -49,7 +49,7 @@ weaver make <pkg> <接口名>  # 为组件接口生成实现结构体
 | `version/` | 版本信息，`-version` 标志或 `SERVICE_VERSION=true` 环境变量输出 |
 | `cmd/weaver/` | cobra CLI：`init`（项目脚手架）、`make`（组件实现生成）、`generate`（注册代码生成）、`version`；根命令 `-version` |
 | `internal/config` | 系统配置结构体，配置 tag 为 `["weaver", "config", "conf"]` |
-| `internal/defaults` | `default` tag 解析与环境变量绑定（`Apply` / `BindFields`） |
+| `internal/defaults` | `default` tag 解析与填充（`Apply`） |
 | `internal/generate` | 代码生成引擎 |
 | `internal/reflection` | `Type[T]`、`ComponentName[T]` 等反射工具 |
 | `internal/files` | 原子文件写入（遗留代码） |
@@ -92,6 +92,9 @@ type HTTPOption struct {
 - **组件配置**：`{prefix}_{topLevelKey}_{fieldPath}`，如默认前缀下 `http.readTimeout` → `WEAVER_HTTP_READTIMEOUT`
 - **系统配置**：剥掉 "weaver" 顶层，如 `weaver.logger.level` → `WEAVER_LOGGER_LEVEL`
 - **前缀本身**：通过 `SERVICE_ENV_PREFIX` 环境变量覆盖，默认 `WEAVER`。如 `SERVICE_ENV_PREFIX=MYAPP` 时，组件 env 变为 `MYAPP_HTTP_ADDR`
+
+唯一解析路径：配置注入链（viper.UnmarshalKey 读文件 → `applyEnvVars` 反射读 env 覆盖 → `defaults.Apply` 填 default tag）。
+框架不注册任何 viper env 绑定（无 `AutomaticEnv` / `BindEnv`），env 命名的映射关系由 `applyEnvVars` 单点维护。
 
 ### 优先级
 
