@@ -619,3 +619,78 @@ func (h blockingUDP) ServeUDP(_ context.Context, pkt UDPPacket) ([]byte, error) 
 	<-h.release
 	return pkt.Data, nil
 }
+
+// accept 异常(非 ctx 取消)退出时,活跃连接必须被回收,handler 不得泄漏。
+func TestTCPServeAcceptErrorClosesActiveConns(t *testing.T) {
+	var s tcpServer
+	s.setConfig(TCPOption{Addr: ":0"})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- s.serve(ctx, echoTCPHandler{}) }()
+	addr := waitAddr(t, s.addr)
+
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer conn.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	for len(s.sessions()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("连接未能登记为会话")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// 不取消 ctx,直接关闭监听 socket 制造 accept 异常。
+	s.mu.RLock()
+	ln := s.ln
+	s.mu.RUnlock()
+	_ = ln.Close()
+
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("accept 异常应返回错误")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Serve 未在 accept 异常后返回")
+	}
+
+	// 活跃连接应已被 waitConns 关闭:客户端读应得到 EOF/错误。
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := conn.Read(make([]byte, 1)); err == nil {
+		t.Fatal("accept 异常退出后活跃连接应被关闭")
+	}
+}
+
+// 并发重复 Serve 必须恰有一个成功,另一个立即报重复调用(served 持锁置位)。
+func TestHTTPServerConcurrentDoubleServe(t *testing.T) {
+	for i := 0; i < 10; i++ {
+		var srv httpServer
+		srv.setConfig(HTTPOption{Addr: ":0"})
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 2)
+		start := make(chan struct{})
+		for j := 0; j < 2; j++ {
+			go func() {
+				<-start
+				errCh <- srv.serve(ctx, http.NewServeMux())
+			}()
+		}
+		close(start)
+
+		// 成功的 Serve 长驻至 cancel,故先返回的必为重复调用错误。
+		select {
+		case err := <-errCh:
+			if err == nil || !strings.Contains(err.Error(), "重复调用") {
+				t.Fatalf("应有一个 Serve 报重复调用,实际: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("并发重复 Serve 未返回")
+		}
+		cancel()
+		requireServeReturn(t, errCh, "HTTP concurrent double serve")
+	}
+}

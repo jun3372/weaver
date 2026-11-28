@@ -711,20 +711,24 @@ func (w *widget) start(ctx context.Context) error {
 			w.cancel()
 			continue
 		}
+		var enabled []listenerAPI
 		for _, l := range ls {
-			if !l.enabled() {
-				continue
+			if l.enabled() {
+				enabled = append(enabled, l)
 			}
-			if hasStart {
-				err := errors.Errorf("组件 %T 同时定义了 Start 与 Listener,只能二选一", impl)
-				w.log.Error("Component startup failed", "err", err)
-				w.recordStartErr(err)
-				w.cancel()
-				continue
+		}
+		if hasStart && len(enabled) > 0 {
+			// 冲突只上报一次;Listener 不再自动 Serve,Start 仍按原语义启动。
+			err := errors.Errorf("组件 %T 同时定义了 Start 与 Listener,只能二选一", impl)
+			w.log.Error("Component startup failed", "err", err)
+			w.recordStartErr(err)
+			w.cancel()
+		} else {
+			for _, l := range enabled {
+				autos = append(autos, func(ctx context.Context) error {
+					return l.serve(ctx, impl)
+				})
 			}
-			autos = append(autos, func(ctx context.Context) error {
-				return l.serve(ctx, impl)
-			})
 		}
 
 		if !hasStart && len(autos) == 0 {

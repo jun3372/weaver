@@ -136,6 +136,8 @@ type httpServer struct {
 
 	srv *http.Server
 	ln  net.Listener
+
+	served bool
 }
 
 // setLog 注入框架初始化的组件 logger,由 widget 在装配阶段调用。
@@ -172,11 +174,21 @@ func (s *httpServer) serve(ctx context.Context, h http.Handler) error {
 		return errors.New("http server: 未配置监听地址,请检查组件的 conf tag")
 	}
 	s.mu.Lock()
-	if s.srv != nil {
+	if s.served {
 		s.mu.Unlock()
 		return errors.New("http server: Serve 被重复调用")
 	}
+	// 持锁置位,防止并发 Serve 同时通过检查;defer 在 Listen 前注册,
+	// Listen 失败也会复位运行态,允许修正配置后重新 Serve。
+	s.served = true
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.srv = nil
+		s.ln = nil
+		s.served = false
+		s.mu.Unlock()
+	}()
 
 	ln, err := net.Listen("tcp", opt.Addr)
 	if err != nil {
@@ -192,7 +204,7 @@ func (s *httpServer) serve(ctx context.Context, h http.Handler) error {
 		mux.Handle(prefix, h)
 		finalHandler = mux
 	}
-	s.srv = &http.Server{
+	server := &http.Server{
 		Handler:           finalHandler,
 		ReadTimeout:       opt.ReadTimeout,
 		ReadHeaderTimeout: opt.ReadHeaderTimeout,
@@ -200,14 +212,8 @@ func (s *httpServer) serve(ctx context.Context, h http.Handler) error {
 		IdleTimeout:       opt.IdleTimeout,
 		MaxHeaderBytes:    opt.MaxHeaderBytes,
 	}
+	s.srv = server
 	s.mu.Unlock()
-	// Serve 返回后清空运行态,Addr() 归零并允许修正配置后重新 Serve
-	defer func() {
-		s.mu.Lock()
-		s.srv = nil
-		s.ln = nil
-		s.mu.Unlock()
-	}()
 
 	timeout := opt.ShutdownTimeout
 	if timeout <= 0 {
@@ -216,23 +222,33 @@ func (s *httpServer) serve(ctx context.Context, h http.Handler) error {
 
 	log := serverLog(s.log)
 	errCh := make(chan error, 1)
-	go func() { errCh <- s.srv.Serve(ln) }()
+	// 捕获局部 server:defer 清理会把 s.srv 置 nil,闭包读共享字段既有
+	// 数据竞争,也可能在 Shutdown 后才调度时触发 nil panic。
+	go func() { errCh <- server.Serve(ln) }()
 	log.Info("http server listening", "addr", ln.Addr().String())
 
+	// Serve 异常返回(非 ErrServerClosed)也要继续执行 Shutdown,
+	// 关闭活跃连接后再上报错误,避免连接泄漏。
+	var serveErr error
 	select {
 	case err := <-errCh:
 		if !errors.Is(err, http.ErrServerClosed) {
 			log.Error("http server exited", "err", err)
-			return err
+			serveErr = err
 		}
 	case <-ctx.Done():
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	if err := s.srv.Shutdown(shutdownCtx); err != nil {
+	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Error("http server shutdown failed", "err", err)
-		return err
+		if serveErr == nil {
+			serveErr = err
+		}
+	}
+	if serveErr != nil {
+		return serveErr
 	}
 	log.Info("http server shutdown", "addr", opt.Addr)
 	return nil
@@ -303,6 +319,11 @@ func (s *tcpServer) serve(ctx context.Context, h TCPHandler) error {
 		s.mu.Unlock()
 	}()
 
+	// serve 级生命周期:serve 返回即取消,保证后台 goroutine(关监听 watcher、
+	// 活跃清扫)与 handler 在任何退出路径下都能终止,不依赖应用 ctx 取消兜底。
+	serveCtx, stop := context.WithCancel(ctx)
+	defer stop()
+
 	ln, err := net.Listen("tcp", opt.Addr)
 	if err != nil {
 		return fmt.Errorf("tcp server: listen %s: %w", opt.Addr, err)
@@ -319,13 +340,13 @@ func (s *tcpServer) serve(ctx context.Context, h TCPHandler) error {
 
 	var wg sync.WaitGroup
 	go func() {
-		<-ctx.Done()
+		<-serveCtx.Done()
 		_ = ln.Close()
 	}()
 
 	// 活跃超时清扫:定期关闭未在窗口内收到客户端数据的连接(判定离线)
 	if opt.ActiveTimeout > 0 {
-		go s.reapIdle(ctx, opt.ActiveTimeout, log)
+		go s.reapIdle(serveCtx, opt.ActiveTimeout, log)
 	}
 
 	for {
@@ -339,6 +360,8 @@ func (s *tcpServer) serve(ctx context.Context, h TCPHandler) error {
 			default:
 			}
 			log.Error("tcp server accept failed", "err", err)
+			// 异常退出同样回收活跃连接并限时等待 handler 退出,避免泄漏。
+			s.waitConns(&wg, opt.ShutdownTimeout, log)
 			return fmt.Errorf("tcp server: accept: %w", err)
 		}
 
@@ -385,7 +408,7 @@ func (s *tcpServer) serve(ctx context.Context, h TCPHandler) error {
 					safeEvent(log, "OnDisconnect", func() { onDisconnect.OnDisconnect(disconnected) })
 				}
 			}()
-			h.ServeTCP(ctx, tc)
+			h.ServeTCP(serveCtx, tc)
 		})
 	}
 }
@@ -677,6 +700,11 @@ func (s *udpServer) serve(ctx context.Context, h UDPPacketHandler) error {
 		s.mu.Unlock()
 	}()
 
+	// serve 级生命周期:serve 返回即取消,后台清扫/关连接 watcher 与 handler
+	// 在任何退出路径下都能终止,不依赖应用 ctx 取消兜底。
+	serveCtx, stop := context.WithCancel(ctx)
+	defer stop()
+
 	conn, err := net.ListenPacket("udp", opt.Addr)
 	if err != nil {
 		return fmt.Errorf("udp server: listen %s: %w", opt.Addr, err)
@@ -693,10 +721,10 @@ func (s *udpServer) serve(ctx context.Context, h UDPPacketHandler) error {
 
 	// 静默对端清扫:定期清理超 TTL 未活跃的对端并触发离线事件,
 	// 使完全静默的对端也能被感知,不依附于后续收包
-	go s.reapIdlePeers(ctx, onDisconnect, log)
+	go s.reapIdlePeers(serveCtx, onDisconnect, log)
 
 	go func() {
-		<-ctx.Done()
+		<-serveCtx.Done()
 		_ = conn.Close()
 	}()
 
@@ -717,6 +745,8 @@ func (s *udpServer) serve(ctx context.Context, h UDPPacketHandler) error {
 			default:
 			}
 			log.Error("udp server read failed", "err", err)
+			// 异常退出同样限时等待在途报文处理完成,避免 handler goroutine 泄漏。
+			s.waitUDP(&wg, opt.ShutdownTimeout, log)
 			return fmt.Errorf("udp server: read: %w", err)
 		}
 
@@ -750,7 +780,7 @@ func (s *udpServer) serve(ctx context.Context, h UDPPacketHandler) error {
 					log.Error("udp server handler panic", "err", e, "remote", pkt.Addr.String())
 				}
 			}()
-			resp, err := h.ServeUDP(ctx, pkt)
+			resp, err := h.ServeUDP(serveCtx, pkt)
 			if err != nil {
 				log.Error("udp server handler failed", "err", err)
 				return
