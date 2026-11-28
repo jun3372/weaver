@@ -3,6 +3,8 @@ package weaver
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
@@ -183,4 +185,62 @@ func TestStartupErrorStillRecordsRealStartFailure(t *testing.T) {
 	}
 
 	setRunMainErr(nil) // 恢复包级状态,避免影响其它用例
+}
+
+// -conf 显式指定的配置文件允许不存在或为空:按空配置启动且不报错,
+// viper 实例保留 SetConfigFile 以便后续创建文件时热更新。
+func TestLoadConfigAllowsMissingAndEmpty(t *testing.T) {
+	dir := t.TempDir()
+
+	// 文件不存在:不报错,返回可用的空配置实例。
+	conf, err := loadConfig(filepath.Join(dir, "missing.yaml"))
+	if err != nil {
+		t.Fatalf("不存在的配置文件应被允许, got %v", err)
+	}
+	if conf == nil {
+		t.Fatal("文件不存在时仍应返回 viper 实例(支持 env 覆盖与后续热更新)")
+	}
+	if got := conf.GetString("app.name"); got != "" {
+		t.Fatalf("空配置不应读出值, got %q", got)
+	}
+
+	// 空文件与仅空白文件(含空 JSON,原会被解析错误拒绝)。
+	for _, name := range []string{"empty.yaml", "empty.json", "empty.toml"} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadConfig(p); err != nil {
+			t.Fatalf("%s: 空文件应被允许, got %v", name, err)
+		}
+	}
+	p := filepath.Join(dir, "blank.yaml")
+	if err := os.WriteFile(p, []byte("  \n\t\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfig(p); err != nil {
+		t.Fatalf("仅空白内容的文件应被允许, got %v", err)
+	}
+
+	// 正常文件仍按原样解析。
+	valid := filepath.Join(dir, "valid.yaml")
+	if err := os.WriteFile(valid, []byte("app:\n  name: demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	conf, err = loadConfig(valid)
+	if err != nil {
+		t.Fatalf("正常配置读取失败: %v", err)
+	}
+	if got := conf.GetString("app.name"); got != "demo" {
+		t.Fatalf("配置值不符: got %q", got)
+	}
+
+	// 非空但非法的内容仍是错误。
+	invalid := filepath.Join(dir, "invalid.yaml")
+	if err := os.WriteFile(invalid, []byte("app: [unclosed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfig(invalid); err == nil {
+		t.Fatal("非法配置内容应返回错误")
+	}
 }
