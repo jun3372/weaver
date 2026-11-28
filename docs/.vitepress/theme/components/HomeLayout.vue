@@ -186,6 +186,16 @@ function highlight(code: string, lang: string): string {
   padding: 0 24px;
 }
 
+/* grid 子项允许收缩:1fr 轨道的最小尺寸是内容宽度,长代码行
+   (white-space: pre)会把卡片撑出视口,导致整页横向溢出错位;
+   min-width: 0 后由代码块自身 overflow-x 滚动。 */
+.hero-grid > *,
+.steps-grid > *,
+.features-grid > *,
+.examples-grid > * {
+  min-width: 0;
+}
+
 a {
   text-decoration: none;
 }
@@ -673,6 +683,7 @@ button:focus-visible {
 .example-card h3 {
   margin: 14px 0 8px;
   font-size: 1.02rem;
+  overflow-wrap: anywhere;
 }
 
 .example-card h3 code {
