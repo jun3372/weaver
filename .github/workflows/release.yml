@@ -1,0 +1,218 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate tag and select comparison base
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      prerelease: ${{ steps.metadata.outputs.prerelease }}
+      previous_version: ${{ steps.metadata.outputs.previous_version }}
+    steps:
+      - name: Checkout with full tag history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate semantic version and find previous release
+        id: metadata
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          if [[ ! "$TAG_NAME" =~ $semver ]]; then
+            echo "::error::Tag '$TAG_NAME' 不符合 vMAJOR.MINOR.PATCH 或 vMAJOR.MINOR.PATCH-prerelease 格式。"
+            exit 1
+          fi
+
+          prerelease=false
+          if [[ "$TAG_NAME" == *-* ]]; then
+            prerelease=true
+          fi
+
+          previous_version=''
+          while IFS= read -r tag; do
+            [[ "$tag" == "$TAG_NAME" ]] && continue
+            [[ "$tag" =~ $semver ]] || continue
+            if [[ "$prerelease" == false && "$tag" == *-* ]]; then
+              continue
+            fi
+            previous_version="$tag"
+            break
+          done < <(git tag --list 'v*' --merged HEAD --sort=-v:refname)
+
+          {
+            echo "version=$TAG_NAME"
+            echo "prerelease=$prerelease"
+            echo "previous_version=$previous_version"
+          } >> "$GITHUB_OUTPUT"
+          echo "当前版本: $TAG_NAME"
+          echo "对比基线: ${previous_version:-首个版本，使用完整历史}"
+
+  verify:
+    name: CI quality gates
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: [validate, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+    env:
+      CGO_ENABLED: 0
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.27
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: true
+
+      - name: Read build metadata
+        id: metadata
+        run: |
+          set -euo pipefail
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "build_time=$(git show -s --format=%cI HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build CLI with version metadata
+        env:
+          GIT_COMMIT: ${{ steps.metadata.outputs.commit }}
+          BUILD_TIME: ${{ steps.metadata.outputs.build_time }}
+        run: |
+          set -euo pipefail
+          binary='weaver'
+          if [[ "$GOOS" == 'windows' ]]; then
+            binary='weaver.exe'
+          fi
+          ldflags="-s -w -X github.com/jun3372/weaver/version.Version=$VERSION -X github.com/jun3372/weaver/version.GitCommit=$GIT_COMMIT -X github.com/jun3372/weaver/version.BuildTime=$BUILD_TIME"
+          go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "dist/$binary" ./cmd/weaver
+
+      - name: Smoke test Linux amd64 binary
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: |
+          set -euo pipefail
+          output="$(./dist/weaver version)"
+          echo "$output"
+          grep -F "Weaver $VERSION" <<< "$output"
+
+      - name: Package release archive
+        run: |
+          set -euo pipefail
+          archive_base="weaver_${VERSION}_${GOOS}_${GOARCH}"
+          staging="dist/$archive_base"
+          mkdir -p "$staging"
+          cp README.md LICENSE "$staging/"
+          if [[ "$GOOS" == 'windows' ]]; then
+            cp dist/weaver.exe "$staging/weaver.exe"
+            (cd dist && zip -9 -r "$archive_base.zip" "$archive_base")
+          else
+            cp dist/weaver "$staging/weaver"
+            tar -C dist -czf "dist/$archive_base.tar.gz" "$archive_base"
+          fi
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: weaver-${{ needs.validate.outputs.version }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  release:
+    name: Publish GitHub Release
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      PREVIOUS_VERSION: ${{ needs.validate.outputs.previous_version }}
+    steps:
+      - name: Checkout with full tag history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: weaver-${{ needs.validate.outputs.version }}-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate and verify SHA256 checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(*.tar.gz *.zip)
+          if (( ${#archives[@]} != 6 )); then
+            echo "::error::预期 6 个发布压缩包，实际找到 ${#archives[@]} 个。"
+            printf '%s\n' "${archives[@]}"
+            exit 1
+          fi
+          sha256sum "${archives[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - name: Generate categorized release notes
+        run: |
+          set -euo pipefail
+          bash .github/scripts/generate-release-notes.sh "$VERSION" "$PREVIOUS_VERSION" > release-notes.md
+          cat release-notes.md
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.validate.outputs.version }}
+          body_path: release-notes.md
+          prerelease: ${{ needs.validate.outputs.prerelease }}
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true
