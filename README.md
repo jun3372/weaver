@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/public/logo.svg" alt="Weaver Logo" width="96" height="96" />
+</p>
+
 # Weaver
 
 [![Release](https://img.shields.io/github/v/release/jun3372/weaver)](https://github.com/jun3372/weaver/releases)

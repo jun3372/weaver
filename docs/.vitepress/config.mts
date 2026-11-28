@@ -113,6 +113,7 @@ export default defineConfig({
   },
 
   themeConfig: {
+    logo: '/logo.svg',
     socialLinks: [{ icon: 'github', link: 'https://github.com/jun3372/weaver' }],
     search: { provider: 'local' },
     footer: {
