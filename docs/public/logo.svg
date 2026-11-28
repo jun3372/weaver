@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <g fill="none" stroke-width="6" stroke-linecap="round">
-    <path d="M12 14 L32 32 L12 50" stroke="#42b883" />
-    <path d="M52 14 L32 32 L52 50" stroke="#35495e" />
+  <title>Weaver</title>
+  <g fill="none" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 15 22 49 39 17" stroke="#16a34a" />
+    <path d="M25 17 42 49 54 15" stroke="#4ade80" />
   </g>
 </svg>
