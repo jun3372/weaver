@@ -186,6 +186,16 @@ function highlight(code: string, lang: string): string {
   padding: 0 24px;
 }
 
+/* grid 子项允许收缩:1fr 轨道的最小尺寸是内容宽度,长代码行
+   (white-space: pre)会把卡片撑出视口,导致整页横向溢出错位;
+   min-width: 0 后由代码块自身 overflow-x 滚动。 */
+.hero-grid > *,
+.steps-grid > *,
+.features-grid > *,
+.examples-grid > * {
+  min-width: 0;
+}
+
 a {
   text-decoration: none;
 }
@@ -213,6 +223,11 @@ button:focus-visible {
   display: flex;
   align-items: center;
   gap: 28px;
+}
+
+.nav-brand,
+.nav-actions {
+  flex-shrink: 0;
 }
 
 .nav-brand {
@@ -673,6 +688,7 @@ button:focus-visible {
 .example-card h3 {
   margin: 14px 0 8px;
   font-size: 1.02rem;
+  overflow-wrap: anywhere;
 }
 
 .example-card h3 code {
@@ -729,6 +745,49 @@ button:focus-visible {
 .step-code :deep(.tok-kw) { color: #ff7b72; }
 .step-code :deep(.tok-ty) { color: #79c0ff; }
 .step-code :deep(.tok-prompt) { color: #4ade80; user-select: none; }
+
+/* ---------- 移动端覆盖(置于全部基础规则之后,同特异性才能生效) ---------- */
+
+@media (max-width: 767px) {
+  .home-container {
+    padding: 0 20px;
+  }
+
+  /* 导航两行:品牌与操作区一行,链接独立一行横向滚动,
+     避免窄屏下链接被压缩到不可见。 */
+  .nav-inner {
+    flex-wrap: wrap;
+    height: auto;
+    gap: 4px 12px;
+    padding-top: 10px;
+  }
+
+  .nav-links {
+    order: 3;
+    flex: 1 0 100%;
+    padding-bottom: 6px;
+  }
+
+  .nav-links a {
+    padding: 6px 10px;
+  }
+
+  .nav-links a:first-child {
+    margin-left: -10px;
+  }
+
+  .hero {
+    padding: 48px 0 40px;
+  }
+
+  .hero-grid {
+    gap: 32px;
+  }
+
+  .hero-tagline {
+    margin-bottom: 24px;
+  }
+}
 
 /* ---------- Reduced motion ---------- */
 
