@@ -328,7 +328,7 @@ res, err := cli.Index("articles").SearchWithContext(ctx, "golang", &meilisearch.
 
 ### 生命周期与错误
 
-- `Init`:未启用时打日志直接返回;校验 `Host` 后 `meilisearch.New` 创建 client,并 `HealthWithContext` 探活(状态非 `available` 同样判失败)
+- `Init`:未启用时打日志直接返回;校验 `Host` 后 `meilisearch.New` 创建 client,并 `Health(ctx)` 探活(状态非 `available` 同样判失败)
 - `Shutdown`:v0.36 的 `ServiceManager` 内部管理连接,未暴露关闭接口,无需显式关闭
 - 常见错误:`ErrNotEnabled`/`ErrNotReady`(组件未启用/未就绪)、`ErrInvalidHost`(Host 缺少合法 scheme)
 

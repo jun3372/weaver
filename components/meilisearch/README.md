@@ -56,7 +56,7 @@ func (s *searchService) Search(ctx context.Context, index, q string) ([]interfac
 
 ## 生命周期
 
-- `Init`：未启用时打日志直接返回；校验 `Host` 后创建 client，并 `HealthWithContext` 探活（状态非 `available` 同样判失败）
+- `Init`：未启用时打日志直接返回；校验 `Host` 后创建 client，并 `Health(ctx)` 探活（状态非 `available` 同样判失败）
 - `Shutdown`：v0.36 的 `ServiceManager` 内部管理连接，未暴露关闭接口，无需显式关闭
 
 ## 完整教程

@@ -50,7 +50,7 @@ func (d *db) Init(ctx context.Context) error {
 	}
 	cli := meilisearch.New(host, opts...)
 
-	health, err := cli.HealthWithContext(ctx)
+	health, err := cli.Health(ctx)
 	if err != nil {
 		d.Logger(ctx).Error("meilisearch 组件探活失败", "error", err)
 		return err

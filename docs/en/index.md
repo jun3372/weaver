@@ -16,7 +16,7 @@ altLang:
   link: /
 
 hero:
-  badge: v0.1.11 · MIT License · Go 1.27
+  badge: v0.1.12 · MIT License · Go 1.27
   title: Lightweight Component-Based Go Framework
   tagline: Dependency Injection · Configuration · Lifecycle · Structured Logging · Distributed Tracing
   actions:

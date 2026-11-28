@@ -328,7 +328,7 @@ res, err := cli.Index("articles").SearchWithContext(ctx, "golang", &meilisearch.
 
 ### Lifecycle & Errors
 
-- `Init`: if not enabled, logs and returns immediately; validates `Host`, creates the client with `meilisearch.New` and probes with `HealthWithContext` (a status other than `available` also counts as failure)
+- `Init`: if not enabled, logs and returns immediately; validates `Host`, creates the client with `meilisearch.New` and probes with `Health(ctx)` (a status other than `available` also counts as failure)
 - `Shutdown`: the v0.36 `ServiceManager` manages connections internally and exposes no close method; no explicit close needed
 - Common errors: `ErrNotEnabled`/`ErrNotReady` (component not enabled / not ready), `ErrInvalidHost` (Host missing a valid scheme)
 
