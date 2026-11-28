@@ -26,7 +26,6 @@ func (a *app) Init(ctx context.Context) error {
 	return nil
 }
 
-
 func main() {
 	if err := weaver.RunComponent(context.Background(), (*app)(nil)); err != nil {
 		panic(err)
