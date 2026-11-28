@@ -82,3 +82,5 @@ SERVICE_CONFIG=weaver.yaml go run main.go
 ```
 
 未指定时，框架会自动查找配置文件：依次搜索工作目录和程序可执行文件所在目录，匹配 `weaver` 或 `config` 文件名（同目录内 `weaver` 优先），扩展名按 `yaml → yml → toml → json` 探测。找到后加载该文件并打一条 Info 日志；都未找到时 `WithConfig` 不会注入任何值（仅打一条提示日志，不影响启动）。
+
+`-conf` 指定的文件**允许不存在或为空**（包括空 JSON 文件）：框架记录 Info 日志并按空配置启动，组件配置由 `default` 标签与环境变量提供；由于 `WatchConfig` 监听的是文件所在目录，之后创建或写入该文件即可触发热更新，无需重启。文件非空但内容非法时仍会报错并拒绝启动。

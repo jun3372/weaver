@@ -226,7 +226,7 @@ type app struct {
 
 ### 4.2 配置文件与优先级
 
-文件名 `weaver.*` / `config.*`（yaml/yml/toml/json），自动在工作目录与可执行文件目录发现，也可 `-conf <path>` 指定。
+**`-conf` 可省略**：未指定时自动在工作目录与可执行文件目录发现 `weaver.*` / `config.*`（yaml/yml/toml/json）；全部未命中也能正常启动（组件配置不注入，仅提示日志）。`-conf` 显式指定的文件**允许不存在或为空**（含空 JSON）：记 Info 日志按空配置启动，配置由 default tag 与环境变量提供；文件后续创建/写入时经 WatchConfig（监听所在目录）热更新生效。非空但非法的内容仍会报错拒绝启动。
 
 **优先级：环境变量 > 配置文件 > default tag。**
 
