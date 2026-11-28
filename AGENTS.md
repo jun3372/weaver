@@ -34,7 +34,7 @@ weaver init [dir]        # 初始化完整可运行项目
 weaver make <pkg> <接口名>  # 为组件接口生成实现结构体
 ```
 
-- 无 Makefile、无 CI 配置，验证全靠上述 Go 命令。
+- 无 Makefile；GitHub Actions 中 `ci.yml` 负责 CI 质量门禁，`release.yml` 监听 `v*` Tag，复用 CI 后构建六平台 CLI、生成版本差异说明并发布 GitHub Release。
 - 测试位置：`widget_test.go`（根包，覆盖组件 panic 与配置热更新竞态，须用 `go test -race` 才能暴露竞争）、`examples/hello/main_test.go`、`runtime/logger/logger_test.go`。改完 `examples/hello` 相关代码务必跑它，否则测试不会暴露问题。
 - `weaver generate` 会写入 `weaver_gen.go`（含 `//go:build !ignoreWeaverGen`），生成失败时优先检查组件接口是否满足代码生成器要求。
 
