@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { useData, withBase } from 'vitepress'
-import { computed } from 'vue'
+import { useData, useRoute, withBase } from 'vitepress'
+import { VPNavBarSearch } from 'vitepress/theme'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 
 type Link = { text: string; link: string; theme?: string; external?: boolean }
 
-const { frontmatter, isDark } = useData()
+const { frontmatter, isDark, lang } = useData()
+const route = useRoute()
+const isMenuOpen = ref(false)
+const menuButton = ref<HTMLButtonElement | null>(null)
+let bodyOverflow = ''
 
 const nav = computed<Link[]>(() => frontmatter.value.nav ?? [])
 const hero = computed(() => frontmatter.value.hero ?? {})
@@ -13,10 +18,57 @@ const features = computed<any[]>(() => frontmatter.value.features ?? [])
 const examples = computed(() => frontmatter.value.examples ?? {})
 const footer = computed(() => frontmatter.value.footer ?? {})
 const altLang = computed(() => frontmatter.value.altLang ?? null)
+const isEnglish = computed(() => lang.value.startsWith('en'))
+const navigationLabel = computed(() => (isEnglish.value ? 'Main navigation' : '主导航'))
+const menuLabel = computed(() => {
+  if (isEnglish.value) return isMenuOpen.value ? 'Close navigation' : 'Open navigation'
+  return isMenuOpen.value ? '关闭导航菜单' : '打开导航菜单'
+})
+const appearanceLabel = computed(() => (isEnglish.value ? 'Appearance' : '主题'))
+const darkModeLabel = computed(() => {
+  if (isEnglish.value) return isDark.value ? 'Switch to light mode' : 'Switch to dark mode'
+  return isDark.value ? '切换到浅色模式' : '切换到深色模式'
+})
 
 function toggleDark() {
   isDark.value = !isDark.value
 }
+
+function closeMenu() {
+  isMenuOpen.value = false
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && isMenuOpen.value) {
+    closeMenu()
+    menuButton.value?.focus()
+  }
+}
+
+function onResize() {
+  if (window.innerWidth >= 768) closeMenu()
+}
+
+watch(() => route.path, closeMenu)
+watch(isMenuOpen, (open) => {
+  if (open) {
+    bodyOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+  } else {
+    document.body.style.overflow = bodyOverflow
+  }
+})
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', onResize)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', onResize)
+  if (isMenuOpen.value) document.body.style.overflow = bodyOverflow
+})
 
 const href = (link: string) => (link.startsWith('/') ? withBase(link) : link)
 
@@ -47,13 +99,14 @@ function highlight(code: string, lang: string): string {
           <img :src="withBase('/logo.svg')" alt="" class="nav-logo" />
           <span>Weaver</span>
         </a>
-        <nav class="nav-links" aria-label="主导航">
+        <nav class="nav-links" :aria-label="navigationLabel">
           <a v-for="item in nav" :key="item.link" :href="href(item.link)">{{ item.text }}</a>
         </nav>
+        <VPNavBarSearch class="nav-search" @click="closeMenu" />
         <div class="nav-actions">
-          <a v-if="altLang" class="nav-lang" :href="href(altLang.link)">{{ altLang.text }}</a>
+          <a v-if="altLang" class="nav-lang nav-desktop-action" :href="href(altLang.link)">{{ altLang.text }}</a>
           <a
-            class="nav-github"
+            class="nav-github nav-desktop-action"
             href="https://github.com/jun3372/weaver"
             aria-label="GitHub"
             target="_blank"
@@ -65,7 +118,7 @@ function highlight(code: string, lang: string): string {
               />
             </svg>
           </a>
-          <button class="nav-toggle" type="button" :aria-label="isDark ? '切换到浅色模式' : '切换到深色模式'" @click="toggleDark">
+          <button class="nav-toggle nav-desktop-action" type="button" :aria-label="darkModeLabel" @click="toggleDark">
             <svg v-if="isDark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <circle cx="12" cy="12" r="4" />
               <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
@@ -74,8 +127,56 @@ function highlight(code: string, lang: string): string {
               <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
             </svg>
           </button>
+          <button
+            ref="menuButton"
+            class="nav-menu-toggle"
+            :class="{ active: isMenuOpen }"
+            type="button"
+            :aria-label="menuLabel"
+            :aria-expanded="isMenuOpen"
+            aria-controls="home-nav-screen"
+            @click="isMenuOpen = !isMenuOpen"
+          >
+            <span class="menu-icon" aria-hidden="true"><span></span><span></span><span></span></span>
+          </button>
         </div>
       </div>
+      <transition name="nav-screen">
+        <div v-if="isMenuOpen" id="home-nav-screen" class="nav-screen">
+          <div class="nav-screen-container">
+            <nav class="nav-screen-links" :aria-label="navigationLabel">
+              <a v-for="item in nav" :key="item.link" :href="href(item.link)" @click="closeMenu">{{ item.text }}</a>
+            </nav>
+            <a v-if="altLang" class="nav-screen-lang" :href="href(altLang.link)" @click="closeMenu">{{ altLang.text }}</a>
+            <div class="nav-screen-settings">
+              <span>{{ appearanceLabel }}</span>
+              <button class="nav-toggle" type="button" :aria-label="darkModeLabel" @click="toggleDark">
+                <svg v-if="isDark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+                </svg>
+                <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+                </svg>
+              </button>
+            </div>
+            <a
+              class="nav-screen-github"
+              href="https://github.com/jun3372/weaver"
+              target="_blank"
+              rel="noopener noreferrer"
+              @click="closeMenu"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path
+                  d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55v-2.17c-3.2.7-3.87-1.36-3.87-1.36-.53-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .3.21.67.8.55A10.52 10.52 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"
+                />
+              </svg>
+              <span>GitHub</span>
+            </a>
+          </div>
+        </div>
+      </transition>
     </header>
 
     <main>
@@ -212,17 +313,16 @@ button:focus-visible {
 .home-nav {
   position: sticky;
   top: 0;
-  z-index: 100;
-  background: color-mix(in srgb, var(--vp-c-bg) 82%, transparent);
-  backdrop-filter: blur(10px);
+  z-index: var(--vp-z-index-nav);
+  background: var(--vp-nav-bg-color);
   border-bottom: 1px solid var(--vp-c-divider);
 }
 
 .nav-inner {
-  height: 60px;
+  height: var(--vp-nav-height);
   display: flex;
   align-items: center;
-  gap: 28px;
+  gap: 16px;
 }
 
 .nav-brand,
@@ -233,22 +333,22 @@ button:focus-visible {
 .nav-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 1.1rem;
-  font-weight: 700;
+  gap: 8px;
+  font-size: 1rem;
+  font-weight: 600;
   color: var(--vp-c-text-1);
 }
 
 .nav-logo {
-  width: 26px;
-  height: 26px;
+  width: var(--vp-nav-logo-height);
+  height: var(--vp-nav-logo-height);
 }
 
 .nav-links {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -261,7 +361,7 @@ button:focus-visible {
 .nav-links a {
   padding: 6px 12px;
   border-radius: 8px;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
   color: var(--vp-c-text-2);
   white-space: nowrap;
   transition: color 0.2s ease, background-color 0.2s ease;
@@ -272,17 +372,25 @@ button:focus-visible {
   background: var(--vp-c-brand-soft);
 }
 
+.nav-search {
+  flex: 1 1 auto;
+  min-width: 48px;
+  max-width: 240px;
+  margin-left: auto;
+}
+
 .nav-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
 }
 
 .nav-lang {
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   color: var(--vp-c-text-2);
   padding: 6px 10px;
   border-radius: 8px;
+  white-space: nowrap;
   transition: color 0.2s ease;
 }
 
@@ -309,6 +417,150 @@ button:focus-visible {
 .nav-toggle:hover {
   color: var(--vp-c-text-1);
   background: var(--vp-c-bg-soft);
+}
+
+.nav-menu-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: var(--vp-nav-height);
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--vp-c-text-1);
+  cursor: pointer;
+}
+
+.menu-icon {
+  position: relative;
+  display: block;
+  width: 16px;
+  height: 14px;
+}
+
+.menu-icon span {
+  position: absolute;
+  left: 0;
+  width: 16px;
+  height: 2px;
+  background: currentColor;
+  transition: top 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
+}
+
+.menu-icon span:nth-child(1) { top: 0; }
+.menu-icon span:nth-child(2) { top: 6px; }
+.menu-icon span:nth-child(3) { top: 12px; }
+.nav-menu-toggle.active .menu-icon span:nth-child(1) { top: 6px; transform: rotate(45deg); }
+.nav-menu-toggle.active .menu-icon span:nth-child(2) { opacity: 0; }
+.nav-menu-toggle.active .menu-icon span:nth-child(3) { top: 6px; transform: rotate(-45deg); }
+
+.nav-screen {
+  position: fixed;
+  top: var(--vp-nav-height);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--vp-nav-screen-bg-color);
+  overflow-y: auto;
+}
+
+.nav-screen-container {
+  max-width: 288px;
+  margin: 0 auto;
+  padding: 24px 0 96px;
+}
+
+.nav-screen-links a,
+.nav-screen-lang {
+  display: block;
+  padding: 12px 0 11px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 24px;
+  color: var(--vp-c-text-1);
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.nav-screen-links a:hover,
+.nav-screen-lang:hover {
+  color: var(--vp-c-brand-1);
+}
+
+.nav-screen-settings {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 24px;
+  padding: 12px 14px 12px 16px;
+  border-radius: 8px;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.nav-screen-github {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.nav-screen-enter-active,
+.nav-screen-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.nav-screen-enter-active .nav-screen-container,
+.nav-screen-leave-active .nav-screen-container {
+  transition: transform 0.2s ease;
+}
+
+.nav-screen-enter-from,
+.nav-screen-leave-to {
+  opacity: 0;
+}
+
+.nav-screen-enter-from .nav-screen-container,
+.nav-screen-leave-to .nav-screen-container {
+  transform: translateY(-8px);
+}
+
+@media (min-width: 768px) {
+  .nav-screen {
+    display: none;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .nav-search {
+    max-width: 48px;
+    padding-left: 0;
+  }
+
+  .nav-search :deep(.DocSearch-Button) {
+    justify-content: center;
+    padding: 0;
+    background: transparent;
+  }
+
+  .nav-search :deep(.DocSearch-Button-Placeholder),
+  .nav-search :deep(.DocSearch-Button-Keys) {
+    display: none;
+  }
+
+  .nav-search :deep(.DocSearch-Search-Icon) {
+    margin-right: 0;
+  }
 }
 
 /* ---------- Hero ---------- */
@@ -753,27 +1005,24 @@ button:focus-visible {
     padding: 0 20px;
   }
 
-  /* 导航两行:品牌与操作区一行,链接独立一行横向滚动,
-     避免窄屏下链接被压缩到不可见。 */
   .nav-inner {
-    flex-wrap: wrap;
-    height: auto;
-    gap: 4px 12px;
-    padding-top: 10px;
+    gap: 0;
+    padding: 0 8px 0 24px;
   }
 
-  .nav-links {
-    order: 3;
-    flex: 1 0 100%;
-    padding-bottom: 6px;
+  .nav-links,
+  .nav-desktop-action {
+    display: none;
   }
 
-  .nav-links a {
-    padding: 6px 10px;
+  .nav-search {
+    flex: 1;
+    justify-content: flex-end;
+    max-width: none;
   }
 
-  .nav-links a:first-child {
-    margin-left: -10px;
+  .nav-menu-toggle {
+    display: inline-flex;
   }
 
   .hero {
@@ -801,7 +1050,12 @@ button:focus-visible {
   .step-card,
   .feature-card,
   .example-card,
-  .example-arrow {
+  .example-arrow,
+  .menu-icon span,
+  .nav-screen-enter-active,
+  .nav-screen-leave-active,
+  .nav-screen-enter-active .nav-screen-container,
+  .nav-screen-leave-active .nav-screen-container {
     transition: none;
   }
 }
