@@ -8,7 +8,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
 	go.opentelemetry.io/otel/trace v1.47.0
-	golang.org/x/tools v0.53.0
+	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 )
 
