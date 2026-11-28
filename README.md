@@ -505,7 +505,7 @@ go test ./examples/http/ -stress -run Stress
 
 ## AI 智能体规范
 
-面向 AI 编码智能体的框架使用开发规范见 [LLM.md](LLM.md)（在线版：[jun3372.github.io/weaver/LLM](https://jun3372.github.io/weaver/LLM)），或访问 [llms.txt](https://jun3372.github.io/weaver/llms.txt) 获取全部文档索引。
+面向 AI 编码智能体的框架使用开发规范见 [LLM.md](LLM.md)（在线版：[jun3372.github.io/weaver/LLM](https://jun3372.github.io/weaver/LLM)），**开发前必读**：含强制组件式开发流程、官方组件库优先复用规则与交付自检清单。或访问 [llms.txt](https://jun3372.github.io/weaver/llms.txt) 获取全部文档索引。
 
 ## 贡献
 
