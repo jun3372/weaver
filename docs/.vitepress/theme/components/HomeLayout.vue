@@ -225,6 +225,11 @@ button:focus-visible {
   gap: 28px;
 }
 
+.nav-brand,
+.nav-actions {
+  flex-shrink: 0;
+}
+
 .nav-brand {
   display: flex;
   align-items: center;
@@ -740,6 +745,49 @@ button:focus-visible {
 .step-code :deep(.tok-kw) { color: #ff7b72; }
 .step-code :deep(.tok-ty) { color: #79c0ff; }
 .step-code :deep(.tok-prompt) { color: #4ade80; user-select: none; }
+
+/* ---------- 移动端覆盖(置于全部基础规则之后,同特异性才能生效) ---------- */
+
+@media (max-width: 767px) {
+  .home-container {
+    padding: 0 20px;
+  }
+
+  /* 导航两行:品牌与操作区一行,链接独立一行横向滚动,
+     避免窄屏下链接被压缩到不可见。 */
+  .nav-inner {
+    flex-wrap: wrap;
+    height: auto;
+    gap: 4px 12px;
+    padding-top: 10px;
+  }
+
+  .nav-links {
+    order: 3;
+    flex: 1 0 100%;
+    padding-bottom: 6px;
+  }
+
+  .nav-links a {
+    padding: 6px 10px;
+  }
+
+  .nav-links a:first-child {
+    margin-left: -10px;
+  }
+
+  .hero {
+    padding: 48px 0 40px;
+  }
+
+  .hero-grid {
+    gap: 32px;
+  }
+
+  .hero-tagline {
+    margin-bottom: 24px;
+  }
+}
 
 /* ---------- Reduced motion ---------- */
 
