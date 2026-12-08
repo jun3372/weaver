@@ -33,7 +33,7 @@ type Handler interface {
 //	}
 //
 // HTTP 服务的 handler 有三种来源,优先级从高到低:
-//  1. Handler 注册的外部框架引擎(gin/echo 等一切实现了 http.Handler 的类型);
+//  1. Handler 注册的外部框架引擎(gin/echo/chi 等一切实现了 http.Handler 的类型);
 //  2. Mux() 惰性创建的标准库 ServeMux(多路由便捷方式);
 //  3. 组件自身实现的 ServeHTTP。
 type Listener[H any] struct {
