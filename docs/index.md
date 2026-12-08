@@ -16,7 +16,7 @@ altLang:
   link: /en/
 
 hero:
-  badge: v0.1.12 · MIT License · Go 1.27
+  badge: v0.1.13 · MIT License · Go 1.27
   title: 轻量级 Go 组件化应用框架
   tagline: 依赖注入 · 配置管理 · 生命周期 · 结构化日志 · 分布式追踪
   actions:

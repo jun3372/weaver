@@ -120,7 +120,7 @@ http:
 - `ActiveTimeout: 0`（原"取默认 60s"）变成"关闭活跃清扫"
 - `timeoutOr` / `maxHeaderBytesOr` 两个 helper 已删除
 
-### 破坏性变更（待发布版本）
+### 破坏性变更（v0.1.13）
 
 `Listener[H]` 的 `Config() any` 更名为 `ServerConfig() any`，语义不变（返回 `HTTPOption` / `TCPOption` / `UDPOption` 快照）。
 原因：原方法与 `WithConfig[T].Config()` 同名，两者同嵌入一个组件时 Go 方法提升产生歧义选择子，`comp.Config()` 无法编译。
