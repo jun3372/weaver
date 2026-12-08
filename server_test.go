@@ -624,8 +624,7 @@ func (h blockingUDP) ServeUDP(_ context.Context, pkt UDPPacket) ([]byte, error) 
 func TestTCPServeAcceptErrorClosesActiveConns(t *testing.T) {
 	var s tcpServer
 	s.setConfig(TCPOption{Addr: ":0"})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	errCh := make(chan error, 1)
 	go func() { errCh <- s.serve(ctx, echoTCPHandler{}) }()
 	addr := waitAddr(t, s.addr)
@@ -667,13 +666,13 @@ func TestTCPServeAcceptErrorClosesActiveConns(t *testing.T) {
 
 // 并发重复 Serve 必须恰有一个成功,另一个立即报重复调用(served 持锁置位)。
 func TestHTTPServerConcurrentDoubleServe(t *testing.T) {
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		var srv httpServer
 		srv.setConfig(HTTPOption{Addr: ":0"})
 		ctx, cancel := context.WithCancel(context.Background())
 		errCh := make(chan error, 2)
 		start := make(chan struct{})
-		for j := 0; j < 2; j++ {
+		for range 2 {
 			go func() {
 				<-start
 				errCh <- srv.serve(ctx, http.NewServeMux())
