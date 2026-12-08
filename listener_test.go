@@ -900,7 +900,7 @@ func TestListenerUsesInjectedLogger(t *testing.T) {
 	w.shutdown(context.Background())
 }
 
-func TestListenerConfig(t *testing.T) {
+func TestListenerServerConfig(t *testing.T) {
 	_, cancel, w := newListenerWidget(t, "listener:\n  addr: \"127.0.0.1:18742\"\n  activetimeout: 90s\n",
 		listenerReg(t, &httpEchoComp{}), listenerReg(t, &tcpSessComp{}))
 
@@ -908,9 +908,9 @@ func TestListenerConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create component: %v", err)
 	}
-	opt, ok := c.(*httpEchoComp).Listener.Config().(HTTPOption)
+	opt, ok := c.(*httpEchoComp).Listener.ServerConfig().(HTTPOption)
 	if !ok {
-		t.Fatal("http 绑定的 Config 应返回 HTTPOption")
+		t.Fatal("http 绑定的 ServerConfig 应返回 HTTPOption")
 	}
 	if opt.Addr != "127.0.0.1:18742" {
 		t.Fatalf("配置注入值 = %q, want 127.0.0.1:18742", opt.Addr)
@@ -920,12 +920,91 @@ func TestListenerConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create component: %v", err)
 	}
-	topt, ok := c2.(*tcpSessComp).Listener.Config().(TCPOption)
+	topt, ok := c2.(*tcpSessComp).Listener.ServerConfig().(TCPOption)
 	if !ok {
-		t.Fatal("tcp 绑定的 Config 应返回 TCPOption")
+		t.Fatal("tcp 绑定的 ServerConfig 应返回 TCPOption")
 	}
 	if topt.ActiveTimeout != 90*time.Second {
 		t.Fatalf("ActiveTimeout = %v, want 90s", topt.ActiveTimeout)
+	}
+
+	cancel()
+	w.shutdown(context.Background())
+}
+
+// ---- WithConfig 与 Listener 同嵌入 ----
+
+type dualConfOption struct {
+	AllowedOrigins string `default:""`
+	DocsEnabled    bool   `default:"true"`
+}
+
+// dualConfComp 同时内嵌 WithConfig 与 Listener 并共用同一 conf key:
+// Config() 取业务配置、ServerConfig() 取服务端配置,同深度提升不再歧义。
+type dualConfComp struct {
+	Implements[listenerIntf]
+	WithConfig[dualConfOption] `conf:"listener"`
+	Listener[http.Handler]     `conf:"listener"`
+
+	initConf dualConfOption
+}
+
+func (c *dualConfComp) Init(context.Context) error {
+	// 用户原始场景:Init 中通过 Config() 读取 WithConfig 注入的配置
+	c.initConf = c.Config()
+	return nil
+}
+
+func (c *dualConfComp) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	_, _ = w.Write([]byte("dual"))
+}
+
+func TestListenerWithConfigCoexist(t *testing.T) {
+	ctx, cancel, w := newListenerWidget(t,
+		"listener:\n  addr: \"127.0.0.1:0\"\n  allowedorigins: \"*\"\n  docsenabled: false\n",
+		listenerReg(t, &dualConfComp{}))
+
+	c, err := w.getImpl(reflect.TypeFor[dualConfComp]())
+	if err != nil {
+		t.Fatalf("create component: %v", err)
+	}
+	comp := c.(*dualConfComp)
+
+	// Init 中读取的配置(覆盖原报错路径)
+	if got := comp.initConf.AllowedOrigins; got != "*" {
+		t.Fatalf("Init 中 Config().AllowedOrigins = %q, want *", got)
+	}
+	if comp.initConf.DocsEnabled {
+		t.Fatal("Init 中 Config().DocsEnabled 应为 false")
+	}
+
+	// Config() 归 WithConfig:直接读业务配置
+	if got := comp.Config().AllowedOrigins; got != "*" {
+		t.Fatalf("Config().AllowedOrigins = %q, want *", got)
+	}
+
+	// ServerConfig() 归 Listener:类型断言取 HTTPOption
+	opt, ok := comp.ServerConfig().(HTTPOption)
+	if !ok {
+		t.Fatal("ServerConfig 应返回 HTTPOption")
+	}
+	if opt.Addr != "127.0.0.1:0" {
+		t.Fatalf("ServerConfig().Addr = %q, want 127.0.0.1:0", opt.Addr)
+	}
+
+	// 共用 conf key 不影响 Listener 正常启动
+	if err := w.start(ctx); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	addr := waitAddr(t, comp.Addr)
+	resp, err := http.Get("http://" + addr)
+	if err != nil {
+		t.Fatalf("http get: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "dual" {
+		t.Fatalf("response = %q, want dual", body)
 	}
 
 	cancel()

@@ -120,6 +120,16 @@ http:
 - `ActiveTimeout: 0`（原"取默认 60s"）变成"关闭活跃清扫"
 - `timeoutOr` / `maxHeaderBytesOr` 两个 helper 已删除
 
+### 破坏性变更（待发布版本）
+
+`Listener[H]` 的 `Config() any` 更名为 `ServerConfig() any`，语义不变（返回 `HTTPOption` / `TCPOption` / `UDPOption` 快照）。
+原因：原方法与 `WithConfig[T].Config()` 同名，两者同嵌入一个组件时 Go 方法提升产生歧义选择子，`comp.Config()` 无法编译。
+更名后同嵌入时 `Config()` 归 `WithConfig`（业务配置）、`ServerConfig()` 归 `Listener`（服务端配置）。
+
+影响：
+- 仅内嵌 `Listener` 并调用 `Config()` 的用户需改名，编译期可发现
+- 同时内嵌两者的用户此前根本无法调用 `Listener.Config()`（歧义），更名对其零破坏
+
 ## 代理注意事项（重要）
 
 1. **绝不手改 `weaver_gen.go`**——它是生成文件，组件接口变更后重新运行 `weaver generate`。

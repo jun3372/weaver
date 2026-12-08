@@ -220,10 +220,12 @@ func (l *Listener[H]) serve(ctx context.Context, impl any) error {
 	return errors.New("listener: 服务端未初始化")
 }
 
-// Config 返回注入的服务端配置快照,类型为 HTTPOption/TCPOption/UDPOption 之一
+// ServerConfig 返回注入的服务端配置快照,类型为 HTTPOption/TCPOption/UDPOption 之一
 // (与绑定协议对应),经类型断言取用;服务端未初始化(未启用)时返回 nil。
 // 配置热更新后返回最新值。
-func (l *Listener[H]) Config() any {
+// 命名刻意区别于 WithConfig[T] 的 Config():两者同嵌入一个组件时,
+// Config() 取业务配置,ServerConfig() 取服务端配置,互不歧义。
+func (l *Listener[H]) ServerConfig() any {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
