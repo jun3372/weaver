@@ -52,7 +52,28 @@ func (i *api) Init(ctx context.Context) error {
     i.Handler(e)
     return nil
 }
+
+// Option 3: integrate the echo framework
+func (i *api) Init(ctx context.Context) error {
+    e := echo.New()
+    e.GET("/hello", func(c echo.Context) error {
+        return c.String(http.StatusOK, "hello")
+    })
+    i.Handler(e)
+    return nil
+}
 ```
+
+Any framework implementing `http.Handler` can be handed to `Handler()` directly; common net/http-compatible frameworks:
+
+| Framework | Integration |
+|---|---|
+| gin | `i.Handler(gin.New())` |
+| echo | `i.Handler(echo.New())` |
+| chi | `i.Handler(chi.NewRouter())` |
+| gorilla/mux | `i.Handler(mux.NewRouter())` |
+
+Frameworks built on other network stacks (e.g. fiber, which uses fasthttp) are not `http.Handler`; they require an adaptor (such as `fasthttpadaptor.NewFastHTTPHandler`) and bypass the Listener's connection management, so they are generally not recommended.
 
 Both injections must happen inside `Init`; `Mux()` and `Handler()` are mutually exclusive — the later call overrides the former.
 

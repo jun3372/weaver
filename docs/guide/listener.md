@@ -52,7 +52,28 @@ func (i *api) Init(ctx context.Context) error {
     i.Handler(e)
     return nil
 }
+
+// 方式三:接入 echo 框架
+func (i *api) Init(ctx context.Context) error {
+    e := echo.New()
+    e.GET("/hello", func(c echo.Context) error {
+        return c.String(http.StatusOK, "hello")
+    })
+    i.Handler(e)
+    return nil
+}
 ```
+
+一切实现了 `http.Handler` 的框架都可以直接交给 `Handler()`;常见的 net/http 兼容框架:
+
+| 框架 | 接入方式 |
+|---|---|
+| gin | `i.Handler(gin.New())` |
+| echo | `i.Handler(echo.New())` |
+| chi | `i.Handler(chi.NewRouter())` |
+| gorilla/mux | `i.Handler(mux.NewRouter())` |
+
+基于其他网络库的框架(如 fasthttp 系的 fiber)不是 `http.Handler`,需经适配器转换(如 `fasthttpadaptor.NewFastHTTPHandler`),但会绕过 Listener 的连接管理,一般不建议。
 
 两种注入都须在 `Init` 中完成;`Mux()` 与 `Handler()` 互斥,后调用者覆盖前者。
 
