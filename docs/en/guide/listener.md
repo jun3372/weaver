@@ -180,12 +180,14 @@ udp:
 
 Listener configuration uses `HTTPOption` / `TCPOption` / `UDPOption` (including all [security options](#security-options)); the `conf` tag sits on the Listener field, and business config can share the same key via `WithConfig`. Config file changes are re-injected automatically, but `addr` is read at startup — changing the listen address still requires a restart.
 
-Inside the component, `Config()` reads the injected server config (returning the latest value after hot reload). The returned type matches the bound protocol; type-assert to use it:
+Inside the component, `ServerConfig()` reads the injected server config (returning the latest value after hot reload). The returned type matches the bound protocol; type-assert to use it:
 
 ```go
-opt := i.Config().(weaver.TCPOption) // Addr / ActiveTimeout / MaxConns / ...
+opt := i.ServerConfig().(weaver.TCPOption) // Addr / ActiveTimeout / MaxConns / ...
 i.Logger(ctx).Info("tcp config", "addr", opt.Addr, "activeTimeout", opt.ActiveTimeout)
 ```
+
+When a component embeds both `WithConfig` and `Listener`, the two method names do not collide: `Config()` belongs to `WithConfig` (business config), while `ServerConfig()` belongs to `Listener` (server config).
 
 ## Private Protocol Parsing
 

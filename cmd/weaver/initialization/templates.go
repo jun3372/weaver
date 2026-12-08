@@ -83,7 +83,7 @@ func (h *httpx) Init(ctx context.Context) error {
 	})
 	h.Listener.Handler(srv)
 
-	h.Logger(ctx).Debug("http 组件初始化完成", "conf", h.Listener.Config())
+	h.Logger(ctx).Debug("http 组件初始化完成", "conf", h.Listener.ServerConfig())
 	return nil
 }
 `))
