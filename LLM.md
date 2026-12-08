@@ -108,6 +108,24 @@ func (u *userRepo) Find(ctx context.Context, id int64) (string, error) {
 }
 ```
 
+**❌ 同一业务域的实体、服务、仓储、handler 全堆在一个文件（Agent 高频错误）：**
+
+```
+internal/user/
+└── user.go        # 800 行:实体+值对象+端口+用例+仓储+handler 全在里面
+```
+
+**✅ 一个文件一个职责，按职责命名（完整约束见[项目结构与业务分层](/guide/project-layout)）：**
+
+```
+internal/user/
+├── user.go            # 实体
+├── repository.go      # 端口
+├── user_service.go    # 用例
+├── user_repository.go # 仓储实现
+└── user_test.go
+```
+
 ## 1. Weaver 是什么
 
 Weaver 是基于组件（component）的轻量级 Go 应用框架，核心能力：
@@ -373,13 +391,17 @@ myapp/
 
 - **代码生成粒度**：`weaver generate <包路径>` 递归处理，每个含组件的包生成自己的 `weaver_gen.go`；新增包后对该包执行生成。
 - 小型项目可简化为根包 `main` + 每业务域一个子包（参考 `examples/hello`）。
-- 大型项目需分层时参考 `examples/ddd`：`internal/{domain,application,infrastructure,interfaces}`，接口放领域层、实现放基础设施层，仍全部由 `Ref` 装配。
+- 大型项目需分层时参考 `examples/ddd`：`internal/{domain,application,infrastructure,interfaces}`，接口放领域层、实现放基础设施层，仍全部由 `Ref` 装配。分层时必须遵守依赖方向硬约束（详见[项目结构与业务分层](/guide/project-layout)）：
+  - 依赖只许指向内层：`interfaces → application → domain`、`infrastructure → domain`；**domain 零框架、零基础设施依赖**（不 import weaver / gorm / redis，可脱离框架单测）。
+  - 禁止反向与跨层依赖：domain 不得 import 其他三层；infrastructure 不得 import interfaces；任意两层间禁止循环依赖。
+  - 跨层协作只通过接口 + `Ref` 装配，禁止跨层直接 `new` 具体实现。
 
 ### 8.2 命名与代码组织
 
 - 组件接口**导出**（`UserRepo`），实现结构体**不导出**（`userRepo`），两者同包；外部只依赖接口。
 - 配置结构体命名 `option` 或 `Config`，`conf:"<配置段>"` 与配置文件中的段名保持一致。
-- 包名小写、按业务域划分；一个文件聚焦一个组件，避免巨型 `main.go` / `app.go`。
+- 包名小写、按业务域划分；禁止 `util` / `common` / `base` 这类杂物包。
+- **文件级拆分（agent 高频错误，强制）**：一个文件只承载一个职责——一个组件实现、一个实体、一组端口各归其文件；**禁止把同一业务域的实体、服务、仓储、handler 堆进单个文件**（如巨型 `service.go` / `app.go` / `main.go`）。文件按职责小写蛇形命名并与主类型同名（`user.go` / `repository.go` / `user_service.go` / `user_repository.go` / `dto.go` / `handler.go`）；单文件超过约 300 行或含 2 个以上互不相关的类型时必须拆分。正例见 `examples/ddd` 各层文件布局，完整约束见[项目结构与业务分层](/guide/project-layout)。
 - 组件方法首参数 `ctx context.Context`，末返回值 `error`；日志、配置读取、官方组件调用都传递该 `ctx`。
 
 ### 8.3 依赖管理
@@ -416,6 +438,26 @@ func TestUserRepo(t *testing.T) {
 
 提交信息遵循 conventional commits：`feat:` / `fix:` / `refactor:` / `docs:` / `chore:`，一次提交只做一件事；提交前 `go build ./... && go vet ./... && go test ./...` 全过。
 
+### 8.7 错误处理规范
+
+- **哨兵错误集中定义在内层**：领域错误在 `domain` 包用 `errors.New` 一次定义（参考 `examples/ddd` 的 `domain/errors.go`），全链路用 `errors.Is` 判定；**交付层统一把哨兵错误映射为错误码 / HTTP 状态**，业务层与领域层不出现状态码。
+- **错误上抛必须带上下文**：用 `errors.WithMessage(f)` 包装，保持错误链完整，不在中途吞掉或替换导致无法 `errors.Is` 判定。
+- **禁止吞错**：不允许 `_ = err`、空 `if err != nil {}`；确实可忽略的错误必须注释说明理由。
+- **禁止用 panic 表达业务错误**；panic 仅限不可恢复的装配期错误。错误库统一约定见第 9 节第 1 条。
+
+### 8.8 并发与上下文规范
+
+- **`ctx` 一路下传**：组件方法首参 `ctx` 必须传给下游调用（日志、存储、HTTP、官方组件）；禁止用 `context.Background()` / `context.TODO()` 顶替传入的 `ctx`（会丢失取消与 trace 信息）。
+- **goroutine 必须挂生命周期**：组件内启动的 goroutine 必须能随 `ctx.Done()` / `Shutdown` 退出，禁止无主 goroutine 泄漏；长驻任务优先经 `Start` 钩子交给框架托管。
+- **共享状态显式同步**：跨 goroutine 读写的字段用锁或原子操作保护；配置读取经 `Config()` 返回的副本（见第 9 节第 2 条）。
+- 并发相关改动必须 `go test -race` 通过（见 8.5）。
+
+### 8.9 注释与文档规范
+
+- **导出符号必须有注释**，注释用中文、说明"为什么/契约"而非复述代码；组件接口的注释写明错误语义、幂等性与并发安全性。
+- 注释与代码同步更新：改行为必须改注释，过期注释视为缺陷。
+- **公共 API 或行为变更必须联动更新文档**：`README.md`、`docs/guide/`、本规范（LLM.md）三处同步；破坏性变更显式记录并标注版本。
+
 ## 9. 编码规范与常见坑
 
 1. **错误处理**：统一用 `github.com/pkg/errors`（`errors.Errorf` / `errors.New`）并附上下文包装；`runtime/codegen` 注册表用标准库 + `%w`，遵循所在文件既有风格。
@@ -449,11 +491,16 @@ docs/                                              VitePress 文档站源码
 提交代码前逐项核对，任何一项为"否"都必须先修正：
 
 - [ ] 项目布局、命名、配置与测试组织符合第 8 节工程规范（入口只在 `cmd/`，业务组件在 `internal/<业务域>/`，敏感配置走环境变量）？
+- [ ] 文件级拆分到位：一个文件一个职责，没有把同一业务域的实体/服务/仓储/handler 堆进单个文件，无超 300 行或含多个不相关类型的巨型文件（8.2）？
+- [ ] 分层项目依赖方向正确：`interfaces → application → domain ← infrastructure`，domain 零框架依赖，无反向/跨层/循环依赖，跨层只经接口 + `Ref` 装配（8.1）？
 - [ ] 所有业务逻辑都在组件中（接口 + 实现 + `Implements[T]`），`main` 包只有 app 组件与入口？
 - [ ] 组件间依赖全部通过 `weaver.Ref[T]` 注入，没有 `new` 组件、全局单例或手工装配？
 - [ ] 涉及数据库/缓存/MQ/搜索/注册中心/对象存储/定时任务的能力，已查第 6 节组件表并优先复用官方组件，而非自行引入第三方客户端？
 - [ ] HTTP/TCP/UDP 服务全部由 `weaver.Listener[H]` 托管，没有 `http.ListenAndServe` 或裸 `net.Listen`？
 - [ ] 配置全部经 `WithConfig[T]` + `conf:` tag 注入，官方组件配置段已显式 `Enabled: true`？
 - [ ] 日志全部经 `Logger(ctx)` 输出？
+- [ ] 错误处理符合 8.7：哨兵错误集中定义、上抛带上下文、`errors.Is` 可判定、交付层统一映射错误码，无吞错、无 panic 表达业务错误？
+- [ ] 并发与上下文符合 8.8：`ctx` 一路下传未用 `context.Background()` 顶替，goroutine 均可随生命周期退出，共享状态有同步保护？
+- [ ] 公共 API/行为变更已联动更新 README、`docs/guide/` 与 LLM.md（8.9）？
 - [ ] 新增组件或接口变更后已执行 `weaver generate <包路径>`，且未手改 `weaver_gen.go`？
 - [ ] `go build ./...`、`go vet ./...`、`go test ./...` 全部通过（并发相关改动加跑 `go test -race`）？

@@ -61,6 +61,8 @@ curl localhost:8080                      # hello v2
 - `internal/interfaces/http/`：HTTP Listener、路由、请求 DTO 与错误码映射
 - `etc/weaver.yaml`：HTTP 与 db（默认内存 SQLite）配置
 
+分层背后的依赖方向与文件组织约束见指南[项目结构与业务分层](/guide/project-layout)。
+
 > 该示例是**独立 Go module**：`go.mod` 通过 replace 指回本地框架与 db 组件，构建/测试请在 `examples/ddd` 目录内执行（`go test ./...`）。
 
 ```bash

@@ -3,6 +3,7 @@ import { defineConfig } from 'vitepress'
 const guide = (prefix: string, t: Record<string, string>) => [
   { text: t.gettingStarted, link: `${prefix}/guide/getting-started` },
   { text: t.concepts, link: `${prefix}/guide/concepts` },
+  { text: t.projectLayout, link: `${prefix}/guide/project-layout` },
   { text: t.config, link: `${prefix}/guide/config` },
   { text: t.listener, link: `${prefix}/guide/listener` },
   { text: t.logger, link: `${prefix}/guide/logger` },
@@ -24,6 +25,7 @@ const componentPages = (prefix: string, t: Record<string, string>) => [
 const sidebarLabels = (prefix: string, zh: boolean) => ({
   gettingStarted: zh ? '快速开始' : 'Getting Started',
   concepts: zh ? '核心概念:组件与依赖注入' : 'Core Concepts: Components & DI',
+  projectLayout: zh ? '项目结构与业务分层' : 'Project Layout & Layering',
   config: zh ? '配置管理' : 'Configuration',
   listener: zh ? 'Listener:HTTP / TCP / UDP 服务托管' : 'Listener: HTTP / TCP / UDP Server Hosting',
   logger: zh ? '日志系统' : 'Logging',
