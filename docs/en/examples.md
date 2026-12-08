@@ -61,6 +61,8 @@ A standard `domain / application / infrastructure / interfaces` layout built on 
 - `internal/interfaces/http/`: HTTP Listener, routes, request DTOs and error-code mapping
 - `etc/weaver.yaml`: HTTP and db (in-memory SQLite by default) configuration
 
+For the dependency-direction and file-organization constraints behind this layering, see the guide [Project Layout & Layering](/en/guide/project-layout).
+
 > This example is a **standalone Go module**: its `go.mod` uses replace directives pointing back to the local framework and db component. Build/test it inside `examples/ddd` (`go test ./...`).
 
 ```bash
