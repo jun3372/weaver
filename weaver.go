@@ -130,6 +130,7 @@ func Run[T any, P PointerToMain[T]](ctx context.Context, app func(context.Contex
 	var cancel context.CancelFunc
 	ctx, cancel = signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
 	widget := newWidget(ctx, cancel, conf, codegen.Registered(), envPrefixName)
+	widget.watchConfigFile()
 	main, err := widget.getImpl(reflection.Type[T]())
 	if err != nil {
 		return err

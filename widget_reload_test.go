@@ -161,6 +161,9 @@ func TestSlowCallbackNonBlocking(t *testing.T) {
 		Interface: reflection.Type[slowIntf](),
 		Impl:      reflect.TypeFor[slowComp](),
 	}}, "WEAVER")
+	// 本用例覆盖 fsnotify 文件事件 → scheduleReload 全链路,
+	// 显式启用监听(newWidget 默认不再创建 watcher,避免测试进程累积)。
+	w.watchConfigFile()
 
 	c, err := w.getImpl(reflect.TypeFor[slowComp]())
 	if err != nil {
