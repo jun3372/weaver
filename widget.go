@@ -869,8 +869,15 @@ func (w *widget) shutdown(ctx context.Context) {
 			for dep := range deps[name] {
 				delete(dependedBy[dep], name)
 			}
+			// 兼容两种 Shutdown 签名:Shutdown(context.Context) error 优先,
+			// 其次 Shutdown() error(components/ 下全部官方组件的写法);
+			// 两种方法无法在同一类型上共存,else-if 不会漏调。
 			if i, ok := impl.(interface{ Shutdown(_ context.Context) error }); ok {
 				if err := i.Shutdown(ctx); err != nil {
+					w.log.Error("Component failed to shutdown", "component", name, "err", err)
+				}
+			} else if i, ok := impl.(interface{ Shutdown() error }); ok {
+				if err := i.Shutdown(); err != nil {
 					w.log.Error("Component failed to shutdown", "component", name, "err", err)
 				}
 			}
