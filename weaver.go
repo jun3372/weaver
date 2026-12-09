@@ -250,6 +250,11 @@ type implementsImpl struct{}
 
 func (i Implements[T]) Logger(ctx context.Context) *slog.Logger {
 	l := i.logger
+	if l == nil {
+		// 组件未走 widget 装配(Override 注入的 fake、零值组件)时回退默认 logger,
+		// 避免 nil panic;正常装配路径由 widget.setLogger 注入,不会走到这里。
+		l = slog.Default()
+	}
 	s := trace.SpanContextFromContext(ctx)
 	if s.HasTraceID() {
 		l = l.With(logger.TRACE_ID_KEY, s.TraceID().String())
@@ -269,8 +274,12 @@ func (i *Implements[T]) setExit(fn context.CancelFunc) {
 }
 
 // Exit 主动触发整个应用的优雅退出，等价于向进程发送退出信号。
+// 未走 widget 装配的组件(Override fake、零值)没有可触发的取消函数,
+// 此时为 no-op 而不是 panic,与 Logger 的 nil 回退策略一致。
 func (i *Implements[T]) Exit() {
-	i.exit()
+	if i.exit != nil {
+		i.exit()
+	}
 }
 
 func (Implements[T]) implements(T) {}
