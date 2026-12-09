@@ -604,6 +604,81 @@ func TestUDPServerMaxConcurrent(t *testing.T) {
 	close(release)
 }
 
+type udpPeerEventRecorder struct {
+	disconnected chan string
+}
+
+func (h *udpPeerEventRecorder) ServeUDP(_ context.Context, _ UDPPacket) ([]byte, error) {
+	return nil, nil
+}
+
+func (h *udpPeerEventRecorder) OnPeerDisconnect(addr net.Addr) {
+	h.disconnected <- addr.String()
+}
+
+// MaxPeers 是伪造源地址洪泛的内存兜底:对端表满时按最久未活跃驱逐,
+// 并触发对应 OnPeerDisconnect 事件(与登记事件成对)。
+func TestUDPServerMaxPeersEvictsOldest(t *testing.T) {
+	rec := &udpPeerEventRecorder{disconnected: make(chan string, 8)}
+	s, stop := startUDPServe(t, UDPOption{Addr: "127.0.0.1:0", MaxPeers: 2}, rec)
+	defer stop()
+
+	waitPeers := func(n int) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if len(s.peers()) == n {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("对端表未在 3 秒内达到 %d 个,实际 %d", n, len(s.peers()))
+	}
+
+	dialAndSend := func(msg string) net.Conn {
+		t.Helper()
+		c, err := net.Dial("udp", s.addr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		if _, err := c.Write([]byte(msg)); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	c1 := dialAndSend("one")
+	waitPeers(1)
+	c2 := dialAndSend("two")
+	waitPeers(2)
+
+	// 第 3 个新对端触发驱逐:最久未活跃的 c1 被剔除并收到离线事件。
+	c3 := dialAndSend("three")
+	_ = c3
+	waitPeers(2)
+	select {
+	case addr := <-rec.disconnected:
+		if addr != c1.LocalAddr().String() {
+			t.Fatalf("应驱逐最久未活跃的对端 %s,实际驱逐 %s", c1.LocalAddr(), addr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("驱逐时未触发 OnPeerDisconnect")
+	}
+
+	// 再次超限:注册第 4 个对端,c2 成为最久未活跃者应被驱逐。
+	dialAndSend("four")
+	waitPeers(2)
+	select {
+	case addr := <-rec.disconnected:
+		if addr != c2.LocalAddr().String() {
+			t.Fatalf("再次超限应驱逐 %s,实际驱逐 %s", c2.LocalAddr(), addr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("再次超限时未触发 OnPeerDisconnect")
+	}
+}
+
 type blockingUDP struct {
 	calls   *atomic.Int32
 	started chan struct{}

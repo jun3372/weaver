@@ -53,8 +53,8 @@ type HTTPOption struct {
 type TCPOption struct {
 	Addr            string
 	ShutdownTimeout time.Duration `default:"5s"`
-	MaxConns        int           // 最大并发连接数,超过后立即关闭新连接;<=0 不限
-	ConnIdleTimeout time.Duration // 连接空闲超时,每次收发自动续期;<=0 不限
+	MaxConns        int           `default:"10000"` // 最大并发连接数,超过后立即关闭新连接;<=0 不限
+	ConnIdleTimeout time.Duration `default:"60s"`  // 连接空闲超时,每次收发自动续期;<=0 不限
 	// ActiveTimeout 连接活跃超时:超过该时长未发生任何成功的收或发
 	// (客户端上行数据、服务端推送成功均计入)即判定离线,由后台清扫主动
 	// 关闭连接(handler 将收到读错误并退出);零值或负值关闭清扫。
@@ -67,6 +67,7 @@ type UDPOption struct {
 	Addr            string
 	ShutdownTimeout time.Duration `default:"5s"`
 	MaxConcurrent   int           // 单包处理最大并发数,超过后丢弃报文;<=0 不限
+	MaxPeers        int           `default:"10000"` // 对端表上限,超限按最久未活跃驱逐;<=0 不限(防伪造源地址洪泛撑爆内存)
 }
 
 // TCPHandler 处理单条 TCP 连接,conn 由框架在关闭时负责回收。
@@ -243,6 +244,10 @@ func (s *httpServer) serve(ctx context.Context, h http.Handler) error {
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Error("http server shutdown failed", "err", err)
+		// 超时兜底:优雅关闭限时内未退出的连接强制断开,避免挂到进程退出
+		if cerr := server.Close(); cerr != nil {
+			log.Error("http server close failed", "err", cerr)
+		}
 		if serveErr == nil {
 			serveErr = err
 		}
@@ -574,10 +579,13 @@ type UDPPeer struct {
 
 // recordPeer 登记对端并刷新活跃时间;若该对端自身已超 TTL(清扫尚未跑到),
 // 先判定离线再作为新对端登记,保证离线/上线事件成对触发。
-// 仅做 O(1) 的单键检查,全表清理由 reapIdlePeers 负责。
+// 对端表容量受 MaxPeers 限制:伪造源地址洪泛会在清扫周期内无界膨胀
+// peerTable,超限时按最久未活跃驱逐,驱逐与登记一样触发离线事件。
+// 仅做 O(1) 的单键检查与超限时的单次最旧扫描,全表清理由 reapIdlePeers 负责。
 func (s *udpServer) recordPeer(addr net.Addr) (added bool, pruned []net.Addr) {
 	now := time.Now()
 	key := addr.String()
+	maxPeers := s.config().MaxPeers // 先取配置,避免持锁期间再读配置造成自锁
 
 	s.mu.Lock()
 	p, ok := s.peerTable[key]
@@ -587,6 +595,17 @@ func (s *udpServer) recordPeer(addr net.Addr) (added bool, pruned []net.Addr) {
 		ok = false
 	}
 	if !ok {
+		if maxPeers > 0 && len(s.peerTable) >= maxPeers {
+			var oldestKey string
+			var oldest time.Time
+			for k, peer := range s.peerTable {
+				if oldestKey == "" || peer.lastSeen.Before(oldest) {
+					oldestKey, oldest = k, peer.lastSeen
+				}
+			}
+			pruned = append(pruned, s.peerTable[oldestKey].addr)
+			delete(s.peerTable, oldestKey)
+		}
 		added = true
 	}
 	s.peerTable[key] = &udpPeer{addr: addr, lastSeen: now}
