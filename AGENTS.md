@@ -120,7 +120,7 @@ http:
 - `ActiveTimeout: 0`（原"取默认 60s"）变成"关闭活跃清扫"
 - `timeoutOr` / `maxHeaderBytesOr` 两个 helper 已删除
 
-### 安全性修复（v0.1.14）
+### 安全性修复（v0.1.13）
 
 - **Shutdown 双签名兼容**：widget 此前只识别 `Shutdown(context.Context) error`，导致 components/ 全部官方组件（均为 `Shutdown() error`）的关闭逻辑静默失效、连接不释放。现两种签名均会被调用（ctx 版优先）。
 - **组件初始化日志脱敏**：14 个 DSN 型组件的 Debug 日志不再整体打印配置结构体（会外泄 DSN 中的口令），改为打印 `redactDSN` 处理后的 DSN（隐去 userinfo，保留 scheme/host）。
