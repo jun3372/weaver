@@ -140,8 +140,8 @@ github.com/json-iterator/go v1.1.10/go.mod h1:KdQUCv79m/52Kvf8AW2vK1V8akMuk1QjK/
 github.com/json-iterator/go v1.1.12 h1:PV8peI4a0ysnczrg+LtxykD8LfKY9ML6u2jnxaEnrnM=
 github.com/json-iterator/go v1.1.12/go.mod h1:e30LSqwooZae/UwlEbR2852Gd8hjQvJoHmT4TnhNGBo=
 github.com/jtolds/gls v4.20.0+incompatible/go.mod h1:QJZ7F/aHp+rZTRtaJ1ow/lLfFfVYBRgL+9YlvaHOwJU=
-github.com/jun3372/weaver v0.1.12 h1:4PWcBJxRhUsts43wz1bEDBM55aYx2Oqn7iUfpjz+1ug=
-github.com/jun3372/weaver v0.1.12/go.mod h1:/vrE2J+F41w+C3bZ6fEzcDe7T13YqspNIwlVZp0RBLY=
+github.com/jun3372/weaver v0.1.13 h1:G5z5ZlBKOY3jjp77OwlO0wZJsB6DvNhK16HyVBfNnhY=
+github.com/jun3372/weaver v0.1.13/go.mod h1:BcGnQw3rzr+hqHLg+Sb+9PFaePvcRXlJY252wqlb4SI=
 github.com/jung-kurt/gofpdf v1.0.3-0.20190309125859-24315acbbda5/go.mod h1:7Id9E/uU8ce6rXgefFLlgrJj/GYY22cpxn+r32jIOes=
 github.com/kr/pretty v0.1.0/go.mod h1:dAy3ld7l9f0ibDNOQOHHMYYIIbhfbHSm3C4ZsoJORNo=
 github.com/kr/pretty v0.3.1 h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=

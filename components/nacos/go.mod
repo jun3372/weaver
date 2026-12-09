@@ -3,7 +3,7 @@ module github.com/jun3372/weaver/components/nacos
 go 1.27
 
 require (
-	github.com/jun3372/weaver v0.1.12
+	github.com/jun3372/weaver v0.1.13
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6
 	github.com/pkg/errors v0.9.1
 )
