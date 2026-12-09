@@ -10,7 +10,7 @@
 - 基于接口的组件 + 依赖注入（`weaver.Ref[T]`）
 - 配置注入（`weaver.WithConfig[T]` + `conf:` tag），基于 Viper 支持热更新
 - 服务组件：`weaver.Listener[H]`（`H` 为 `http.Handler` / `weaver.TCPHandler` / `weaver.UDPPacketHandler` 或聚合接口 `weaver.Handler`）+ `conf:` tag，框架托管监听、连接管理与优雅关闭并自动 Serve，用户实现 handler 或经 `Handler()`/`Mux()` 注入；同一组件同一协议只能声明一个 Listener
-- 生命周期钩子（`Init` / `Start` / `Shutdown`），Start 异步启动（失败会中止应用并作为 `Run` 的返回值上报）；Shutdown 按依赖反向拓扑排序（被依赖者最后关闭）
+- 生命周期钩子（`Init` / `Start` / `Shutdown`），Start 异步启动（失败会中止应用并作为 `Run` 的返回值上报）；Shutdown 按依赖反向拓扑排序（被依赖者最后关闭）。Shutdown 兼容两种签名：`Shutdown(context.Context) error` 与 `Shutdown() error`（无 context 版本，components/ 官方组件的写法），框架优先识别前者，二者不会在同一类型上共存
 - 配置校验钩子：配置类型实现 `Validate() error` 后，注入与热更新前自动校验，失败保留旧值
 - 进程内测试辅助 `weaver.Test(t, Override[I](fake), Conf(key, cfg))`，`Get[I]()` 取组件，测试结束自动关闭
 - 基于 `log/slog` 的日志（`weaver.Implements[T]` 自带 `Logger(ctx)`，自动注入 trace/span ID）
@@ -119,6 +119,15 @@ http:
 - 用户代码里显式写 `ReadTimeout: 0` 想取默认 30s 的，会变成关闭超时
 - `ActiveTimeout: 0`（原"取默认 60s"）变成"关闭活跃清扫"
 - `timeoutOr` / `maxHeaderBytesOr` 两个 helper 已删除
+
+### 安全性修复（v0.1.14）
+
+- **Shutdown 双签名兼容**：widget 此前只识别 `Shutdown(context.Context) error`，导致 components/ 全部官方组件（均为 `Shutdown() error`）的关闭逻辑静默失效、连接不释放。现两种签名均会被调用（ctx 版优先）。
+- **组件初始化日志脱敏**：14 个 DSN 型组件的 Debug 日志不再整体打印配置结构体（会外泄 DSN 中的口令），改为打印 `redactDSN` 处理后的 DSN（隐去 userinfo，保留 scheme/host）。
+- **UDP 对端表上限**：`UDPOption` 新增 `MaxPeers`（`default:"10000"`），超限按最久未活跃驱逐，防伪造源地址洪泛撑爆内存；`<=0` 不限。
+- **TCP 连接默认值**：`TCPOption.MaxConns`（`default:"10000"`）与 `ConnIdleTimeout`（`default:"60s"`）新增默认值，防半开连接耗尽 fd；显式 `<=0` 仍表示不限。
+- **HTTP Shutdown 兜底**：优雅关闭超时后强制 `server.Close()` 断开残留连接。
+- **测试不启用配置监听**：`weaver.Test` 不再创建 viper fsnotify watcher（其 goroutine 无停止 API，反复装配会累积泄漏）；生产路径 `Run` 行为不变。
 
 ### 破坏性变更（v0.1.13）
 
