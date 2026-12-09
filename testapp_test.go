@@ -50,6 +50,25 @@ func (c *farewellComp) Shutdown(context.Context) error {
 
 func (c *farewellComp) Farewell() string { return "bye" }
 
+// legacyShutdownIntf 的实现使用无参 Shutdown() error 签名,
+// 用于锁定 widget.shutdown 对官方组件(components/* 全部为该签名)的兼容。
+type legacyShutdownIntf interface {
+	Legacy() string
+}
+
+var legacyShutdown bool
+
+type legacyShutdownComp struct {
+	Implements[legacyShutdownIntf]
+}
+
+func (c *legacyShutdownComp) Shutdown() error {
+	legacyShutdown = true
+	return nil
+}
+
+func (c *legacyShutdownComp) Legacy() string { return "legacy" }
+
 func init() {
 	codegen.Register(codegen.Registration{
 		Name:      "testapp/greet",
@@ -60,6 +79,11 @@ func init() {
 		Name:      "testapp/farewell",
 		Interface: reflection.Type[farewellIntf](),
 		Impl:      reflect.TypeFor[farewellComp](),
+	})
+	codegen.Register(codegen.Registration{
+		Name:      "testapp/legacy_shutdown",
+		Interface: reflection.Type[legacyShutdownIntf](),
+		Impl:      reflect.TypeFor[legacyShutdownComp](),
 	})
 }
 
@@ -97,5 +121,20 @@ func TestTestAppCleanupShutsDownComponents(t *testing.T) {
 
 	if !farewellShutdown {
 		t.Fatal("测试结束后应自动 shutdown 全部组件")
+	}
+}
+
+// 锁定 widget.shutdown 对无参 Shutdown() error 签名(components/* 官方组件写法)的兼容:
+// 该签名曾与 widget 只识别 Shutdown(context.Context) error 的断言不匹配,
+// 导致全部官方组件的优雅关闭逻辑静默失效。
+func TestShutdownWithoutContextParamIsCalled(t *testing.T) {
+	legacyShutdown = false
+
+	t.Run("inner", func(t *testing.T) {
+		Test(t)
+	})
+
+	if !legacyShutdown {
+		t.Fatal("Shutdown() error(无 context 参数)组件在 shutdown 时应被调用")
 	}
 }

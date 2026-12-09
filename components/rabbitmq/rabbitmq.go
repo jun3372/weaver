@@ -36,7 +36,7 @@ func (d *db) Init(ctx context.Context) error {
 		return nil
 	}
 
-	d.Logger(ctx).Debug("rabbitmq 组件初始化开始", "config", conf)
+	d.Logger(ctx).Debug("rabbitmq 组件初始化开始", "dsn", redactDSN(conf.DSN))
 	conn, err := amqp.Dial(conf.DSN)
 	if err != nil {
 		d.Logger(ctx).Error("rabbitmq 组件初始化失败", "error", err)
@@ -53,7 +53,7 @@ func (d *db) Init(ctx context.Context) error {
 	_ = ch.Close()
 
 	d.conn = conn
-	d.Logger(ctx).Debug("rabbitmq 组件初始化完成", "conf", conf)
+	d.Logger(ctx).Debug("rabbitmq 组件初始化完成", "dsn", redactDSN(conf.DSN))
 	return nil
 }
 

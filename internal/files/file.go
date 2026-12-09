@@ -79,11 +79,11 @@ func (w *Writer) Close() error {
 	err := w.tmp.Close()
 	w.tmp = nil
 	if err != nil {
-		os.Remove(w.tmpName)
+		_ = os.Remove(w.tmpName)
 		return err
 	}
 	if err := os.Rename(w.tmpName, w.dst); err != nil {
-		os.Remove(w.tmpName)
+		_ = os.Remove(w.tmpName)
 		return err
 	}
 	return nil
@@ -96,7 +96,7 @@ func (w *Writer) Cleanup() {
 	if w.tmp == nil {
 		return
 	}
-	w.tmp.Close()
+	_ = w.tmp.Close()
 	w.tmp = nil
-	os.Remove(w.tmpName)
+	_ = os.Remove(w.tmpName)
 }

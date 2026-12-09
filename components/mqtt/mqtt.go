@@ -39,7 +39,7 @@ func (d *db) Init(ctx context.Context) error {
 		return nil
 	}
 
-	d.Logger(ctx).Debug("mqtt 组件初始化开始", "config", conf)
+	d.Logger(ctx).Debug("mqtt 组件初始化开始", "dsn", redactDSN(conf.DSN))
 	if err := validateDSN(conf.DSN); err != nil {
 		return err
 	}
@@ -64,12 +64,14 @@ func (d *db) Init(ctx context.Context) error {
 		return err
 	}
 	if err := tok.Error(); err != nil {
+		// 连接失败同样释放 paho 客户端内部资源(超时分支已有 Disconnect,此处对齐)
+		cli.Disconnect(0)
 		d.Logger(ctx).Error("mqtt 组件初始化失败", "error", err)
 		return err
 	}
 
 	d.cli = cli
-	d.Logger(ctx).Debug("mqtt 组件初始化完成", "conf", conf)
+	d.Logger(ctx).Debug("mqtt 组件初始化完成", "dsn", redactDSN(conf.DSN))
 	return nil
 }
 

@@ -81,7 +81,7 @@ func loadConfig(confFile string) (*viper.Viper, error) {
 	conf := viper.New()
 	conf.SetConfigFile(confFile)
 
-	data, err := os.ReadFile(confFile)
+	data, err := os.ReadFile(confFile) // #nosec G304 -- 配置文件路径由 -conf flag / SERVICE_CONFIG 显式指定,属预期行为
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		slog.Info("配置文件不存在,按空配置启动(default tag + 环境变量),后续创建文件将热更新生效", "file", confFile)
@@ -130,6 +130,7 @@ func Run[T any, P PointerToMain[T]](ctx context.Context, app func(context.Contex
 	var cancel context.CancelFunc
 	ctx, cancel = signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM)
 	widget := newWidget(ctx, cancel, conf, codegen.Registered(), envPrefixName)
+	widget.watchConfigFile()
 	main, err := widget.getImpl(reflection.Type[T]())
 	if err != nil {
 		return err
@@ -249,6 +250,11 @@ type implementsImpl struct{}
 
 func (i Implements[T]) Logger(ctx context.Context) *slog.Logger {
 	l := i.logger
+	if l == nil {
+		// 组件未走 widget 装配(Override 注入的 fake、零值组件)时回退默认 logger,
+		// 避免 nil panic;正常装配路径由 widget.setLogger 注入,不会走到这里。
+		l = slog.Default()
+	}
 	s := trace.SpanContextFromContext(ctx)
 	if s.HasTraceID() {
 		l = l.With(logger.TRACE_ID_KEY, s.TraceID().String())
@@ -268,8 +274,12 @@ func (i *Implements[T]) setExit(fn context.CancelFunc) {
 }
 
 // Exit 主动触发整个应用的优雅退出，等价于向进程发送退出信号。
+// 未走 widget 装配的组件(Override fake、零值)没有可触发的取消函数,
+// 此时为 no-op 而不是 panic,与 Logger 的 nil 回退策略一致。
 func (i *Implements[T]) Exit() {
-	i.exit()
+	if i.exit != nil {
+		i.exit()
+	}
 }
 
 func (Implements[T]) implements(T) {}

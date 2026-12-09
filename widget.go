@@ -88,15 +88,24 @@ func newWidget(ctx context.Context, cancel context.CancelFunc, conf *viper.Viper
 	w.log = w.newLogger()
 	if w.conf == nil {
 		w.log.Info("未找到配置文件(-conf 参数与 SERVICE_CONFIG 环境变量均未指定,且当前目录及程序目录下无 weaver.*/config.*),组件配置将不会被注入")
-	} else {
-		conf.WatchConfig()
-		conf.OnConfigChange(func(e fsnotify.Event) {
-			w.log.Info("检测到配置变更", "file", e.Name)
-			w.scheduleReload()
-		})
 	}
 
 	return &w
+}
+
+// watchConfigFile 监听配置文件变更并触发去抖热更新。
+// 仅生产路径(Run)调用:viper 的 fsnotify watcher goroutine 无停止 API,
+// 测试进程反复装配 widget 会累积 watcher goroutine 与 fd,故 weaver.Test
+// 与单测不启用,热更新测试直接调用 reloadConfig/scheduleReload。
+func (w *widget) watchConfigFile() {
+	if w.conf == nil {
+		return
+	}
+	w.conf.WatchConfig()
+	w.conf.OnConfigChange(func(e fsnotify.Event) {
+		w.log.Info("检测到配置变更", "file", e.Name)
+		w.scheduleReload()
+	})
 }
 
 func (w *widget) GetInterface(t reflect.Type) (any, error) {
@@ -869,8 +878,15 @@ func (w *widget) shutdown(ctx context.Context) {
 			for dep := range deps[name] {
 				delete(dependedBy[dep], name)
 			}
+			// 兼容两种 Shutdown 签名:Shutdown(context.Context) error 优先,
+			// 其次 Shutdown() error(components/ 下全部官方组件的写法);
+			// 两种方法无法在同一类型上共存,else-if 不会漏调。
 			if i, ok := impl.(interface{ Shutdown(_ context.Context) error }); ok {
 				if err := i.Shutdown(ctx); err != nil {
+					w.log.Error("Component failed to shutdown", "component", name, "err", err)
+				}
+			} else if i, ok := impl.(interface{ Shutdown() error }); ok {
+				if err := i.Shutdown(); err != nil {
 					w.log.Error("Component failed to shutdown", "component", name, "err", err)
 				}
 			}

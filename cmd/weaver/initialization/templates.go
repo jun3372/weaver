@@ -6,6 +6,7 @@ import (
 )
 
 func execGo(dir string, args ...string) (string, error) {
+	// #nosec G204 -- 固定调用 go 工具链(mod init/get),参数非外部用户输入
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
