@@ -39,7 +39,7 @@ func (d *db) Init(ctx context.Context) error {
 		return nil
 	}
 
-	d.Logger(ctx).Debug("mqtt 组件初始化开始", "config", conf)
+	d.Logger(ctx).Debug("mqtt 组件初始化开始", "dsn", redactDSN(conf.DSN))
 	if err := validateDSN(conf.DSN); err != nil {
 		return err
 	}
@@ -69,7 +69,7 @@ func (d *db) Init(ctx context.Context) error {
 	}
 
 	d.cli = cli
-	d.Logger(ctx).Debug("mqtt 组件初始化完成", "conf", conf)
+	d.Logger(ctx).Debug("mqtt 组件初始化完成", "dsn", redactDSN(conf.DSN))
 	return nil
 }
 

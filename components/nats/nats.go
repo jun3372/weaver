@@ -37,7 +37,7 @@ func (d *db) Init(ctx context.Context) error {
 		return nil
 	}
 
-	d.Logger(ctx).Debug("nats 组件初始化开始", "config", conf)
+	d.Logger(ctx).Debug("nats 组件初始化开始", "dsn", redactDSN(conf.DSN))
 	// nats.Connect 内部完成 PING/PONG 握手，多 server 用逗号分隔
 	conn, err := nats.Connect(conf.DSN,
 		nats.Timeout(5*time.Second),
@@ -56,7 +56,7 @@ func (d *db) Init(ctx context.Context) error {
 	}
 
 	d.conn = conn
-	d.Logger(ctx).Debug("nats 组件初始化完成", "conf", conf)
+	d.Logger(ctx).Debug("nats 组件初始化完成", "dsn", redactDSN(conf.DSN))
 	return nil
 }
 
