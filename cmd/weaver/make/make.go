@@ -80,7 +80,7 @@ func runMake(pkgdir, ifaceName string, force bool) error {
 	if err != nil {
 		return errors.Wrapf(err, "生成代码格式化失败:\n%s", src)
 	}
-	if err := os.WriteFile(out, formatted, 0o644); err != nil {
+	if err := os.WriteFile(out, formatted, 0o600); err != nil {
 		return err
 	}
 	fmt.Println("生成", out)

@@ -58,7 +58,7 @@ func runInit(dir string, cmd *cobra.Command) error {
 		if !os.IsNotExist(err) {
 			return err
 		}
-		if err := os.MkdirAll(abs, 0o755); err != nil {
+		if err := os.MkdirAll(abs, 0o750); err != nil {
 			return err
 		}
 	} else if len(entries) > 0 && !force {
@@ -77,14 +77,14 @@ func runInit(dir string, cmd *cobra.Command) error {
 	}
 	for name, tmpl := range files {
 		path := filepath.Join(abs, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			return err
 		}
 		var sb strings.Builder
 		if err := tmpl.Execute(&sb, project); err != nil {
 			return err
 		}
-		if err := os.WriteFile(path, []byte(sb.String()), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(sb.String()), 0o600); err != nil {
 			return err
 		}
 		fmt.Println("创建", path)

@@ -81,7 +81,7 @@ func loadConfig(confFile string) (*viper.Viper, error) {
 	conf := viper.New()
 	conf.SetConfigFile(confFile)
 
-	data, err := os.ReadFile(confFile)
+	data, err := os.ReadFile(confFile) // #nosec G304 -- 配置文件路径由 -conf flag / SERVICE_CONFIG 显式指定,属预期行为
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		slog.Info("配置文件不存在,按空配置启动(default tag + 环境变量),后续创建文件将热更新生效", "file", confFile)

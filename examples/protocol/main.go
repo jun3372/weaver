@@ -71,9 +71,12 @@ func decode(pkt []byte) ([]byte, error) {
 }
 
 func encode(payload []byte) []byte {
+	if len(payload) > 0xFFFF {
+		payload = payload[:0xFFFF] // 长度字段为 uint16,超长截断防溢出
+	}
 	out := make([]byte, 4+len(payload))
 	binary.BigEndian.PutUint16(out[0:2], 0xCAFE)
-	binary.BigEndian.PutUint16(out[2:4], uint16(len(payload)))
+	binary.BigEndian.PutUint16(out[2:4], uint16(len(payload))) // #nosec G115 -- 上方已按 0xFFFF 截断,转换安全
 	copy(out[4:], payload)
 	return out
 }
