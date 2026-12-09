@@ -34,8 +34,8 @@ github.com/jcmturner/gokrb5/v8 v8.4.4 h1:x1Sv4HaTpepFkXbt2IkL29DXRf8sOfZXo8eRKh6
 github.com/jcmturner/gokrb5/v8 v8.4.4/go.mod h1:1btQEpgT6k+unzCwX1KdWMEwPPkkgBtP+F6aCACiMrs=
 github.com/jcmturner/rpc/v2 v2.0.3 h1:7FXXj8Ti1IaVFpSAziCZWNzbNuZmnvw/i6CqLNdWfZY=
 github.com/jcmturner/rpc/v2 v2.0.3/go.mod h1:VUJYCIDm3PVOEHw8sgt091/20OJjskO/YJki3ELg/Hc=
-github.com/jun3372/weaver v0.1.12 h1:4PWcBJxRhUsts43wz1bEDBM55aYx2Oqn7iUfpjz+1ug=
-github.com/jun3372/weaver v0.1.12/go.mod h1:/vrE2J+F41w+C3bZ6fEzcDe7T13YqspNIwlVZp0RBLY=
+github.com/jun3372/weaver v0.1.13 h1:G5z5ZlBKOY3jjp77OwlO0wZJsB6DvNhK16HyVBfNnhY=
+github.com/jun3372/weaver v0.1.13/go.mod h1:BcGnQw3rzr+hqHLg+Sb+9PFaePvcRXlJY252wqlb4SI=
 github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=
 github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/kr/pretty v0.3.1 h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=
